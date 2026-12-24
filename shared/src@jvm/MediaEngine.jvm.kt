@@ -1,0 +1,374 @@
+package org.percin.ultimatelink
+
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import dev.onvoid.webrtc.CreateSessionDescriptionObserver
+import dev.onvoid.webrtc.PeerConnectionFactory
+import dev.onvoid.webrtc.PeerConnectionObserver
+import dev.onvoid.webrtc.RTCAnswerOptions
+import dev.onvoid.webrtc.RTCConfiguration
+import dev.onvoid.webrtc.RTCIceCandidate
+import dev.onvoid.webrtc.RTCOfferOptions
+import dev.onvoid.webrtc.RTCPeerConnection
+import dev.onvoid.webrtc.RTCPeerConnectionState
+import dev.onvoid.webrtc.RTCRtpTransceiver
+import dev.onvoid.webrtc.RTCSdpType
+import dev.onvoid.webrtc.RTCSessionDescription
+import dev.onvoid.webrtc.SetSessionDescriptionObserver
+import dev.onvoid.webrtc.media.FourCC
+import dev.onvoid.webrtc.media.video.VideoBufferConverter
+import dev.onvoid.webrtc.media.video.VideoDesktopSource
+import dev.onvoid.webrtc.media.video.VideoTrack
+import dev.onvoid.webrtc.media.video.VideoTrackSink
+import dev.onvoid.webrtc.media.video.desktop.ScreenCapturer
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
+import org.percin.ultimatelink.protocol.Message
+import org.percin.ultimatelink.protocol.RtcAnswer
+import org.percin.ultimatelink.protocol.RtcIce
+import org.percin.ultimatelink.protocol.RtcOffer
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * webrtc-java (libwebrtc + JNI). Native kütüphane classpath'teki platform jar'ından yüklenir;
+ * yüklenemezse WebRTC "desteklenmiyor" sayılır ve uygulama JPEG akışına döner.
+ */
+private val factoryResult: Result<PeerConnectionFactory> by lazy { runCatching { PeerConnectionFactory() } }
+
+private val factory: PeerConnectionFactory get() = factoryResult.getOrThrow()
+
+actual fun isWebRtcHostSupported(): Boolean = factoryResult.isSuccess && !java.awt.GraphicsEnvironment.isHeadless()
+
+actual fun isWebRtcViewerSupported(): Boolean = factoryResult.isSuccess
+
+actual fun createMediaHost(onSignal: (Message) -> Unit, onState: (MediaState) -> Unit): MediaPeer? =
+    runCatching { HostPeer(onSignal, onState) }.getOrNull()
+
+actual fun createMediaViewer(
+    onSignal: (Message) -> Unit,
+    onFrame: (ImageBitmap, String) -> Unit,
+    onNativeVideo: (Int, Int, String) -> Unit,
+    onState: (MediaState) -> Unit,
+): MediaPeer? = runCatching { ViewerPeer(onSignal, onFrame, onState) }.getOrNull()
+
+/** Host ve izleyicide ortak: bağlantı, ICE adayı kuyruğu, SDP yardımcıları. */
+private abstract class BasePeer(
+    protected val onSignal: (Message) -> Unit,
+    private val onState: (MediaState) -> Unit,
+    private val hostSide: Boolean,
+) : MediaPeer, PeerConnectionObserver {
+    private val statsScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var statsJob: Job? = null
+
+    protected val pc: RTCPeerConnection = factory.createPeerConnection(RTCConfiguration(), this)
+
+    private val lock = Any()
+    private var remoteDescriptionSet = false
+    private val pendingIce = mutableListOf<RTCIceCandidate>()
+
+    @Volatile
+    protected var closed = false
+
+    // LAN'da STUN/TURN yok: yalnızca yerel (host) adaylar yeterli.
+    override fun onIceCandidate(candidate: RTCIceCandidate) {
+        if (closed) return
+        onSignal(RtcIce(candidate.sdpMid, candidate.sdpMLineIndex, candidate.sdp))
+    }
+
+    override fun onConnectionChange(state: RTCPeerConnectionState) {
+        MediaDiagnostics.report("bağlantı: $state")
+        when (state) {
+            RTCPeerConnectionState.CONNECTED -> {
+                onState(MediaState.CONNECTED)
+                onConnected()
+            }
+            RTCPeerConnectionState.FAILED -> onState(MediaState.FAILED)
+            else -> Unit
+        }
+    }
+
+    /** Bağlantı kurulunca çağrılır (host bit hızı ipucunu burada yeniden uygular). */
+    protected open fun onConnected() {
+        startStats()
+    }
+
+    /** Bağlanınca 2 sn'de bir istatistik toplayıp ekrana yazar. */
+    private fun startStats() {
+        if (statsJob != null) return
+        val summarizer = StatsSummarizer(hostSide)
+        statsJob = statsScope.launch {
+            while (isActive) {
+                delay(2_000)
+                fetchStats(pc) { entries -> MediaDiagnostics.setStats(summarizer.summarize(entries)) }
+            }
+        }
+    }
+
+    /**
+     * Bit hızı ipucu. webrtc-java'nın bu sürümünde `setBitrate` varsa yansıma ile çağrılır (derleme
+     * zamanında API'ye bağımlı olmamak için); yoksa sessizce atlanır ve tanılamaya yazılır.
+     */
+    protected fun applyBitrateHints() {
+        if (!SdpTuning.API_HINTS_ENABLED) return
+        val result = runCatching {
+            val method = pc.javaClass.getMethod(
+                "setBitrate",
+                java.lang.Integer::class.java,
+                java.lang.Integer::class.java,
+                java.lang.Integer::class.java,
+            )
+            method.invoke(
+                pc,
+                null,
+                Integer.valueOf(SdpTuning.START_BITRATE_BPS),
+                Integer.valueOf(SdpTuning.MAX_BITRATE_BPS),
+            )
+        }
+        MediaDiagnostics.report(
+            if (result.isSuccess) "bit hızı ipucu uygulandı" else "bit hızı ipucu uygulanamadı: ${result.exceptionOrNull()?.javaClass?.simpleName}",
+        )
+    }
+
+    protected fun fail(reason: String? = null) {
+        MediaDiagnostics.report("WebRTC hatası: ${reason ?: "bilinmiyor"}")
+        if (!closed) onState(MediaState.FAILED)
+    }
+
+    protected fun applyRemote(sdp: String, type: RTCSdpType, next: () -> Unit) {
+        pc.setRemoteDescription(
+            RTCSessionDescription(type, sdp),
+            object : SetSessionDescriptionObserver {
+                override fun onSuccess() {
+                    flushIce()
+                    next()
+                }
+
+                override fun onFailure(error: String?) = fail(error)
+            },
+        )
+    }
+
+    /** SDP ayarlandıktan sonra gelmesi gereken ICE adayları, ondan önce gelirse bekletilir. */
+    protected fun addIce(message: RtcIce) {
+        val candidate = RTCIceCandidate(message.sdpMid, message.sdpMLineIndex, message.candidate)
+        synchronized(lock) {
+            if (!remoteDescriptionSet) {
+                pendingIce += candidate
+                return
+            }
+        }
+        runCatching { pc.addIceCandidate(candidate) }
+    }
+
+    private fun flushIce() {
+        val ready = synchronized(lock) {
+            remoteDescriptionSet = true
+            pendingIce.toList().also { pendingIce.clear() }
+        }
+        ready.forEach { runCatching { pc.addIceCandidate(it) } }
+    }
+
+    protected fun setLocal(description: RTCSessionDescription, done: () -> Unit) {
+        pc.setLocalDescription(
+            description,
+            object : SetSessionDescriptionObserver {
+                override fun onSuccess() = done()
+
+                override fun onFailure(error: String?) = fail(error)
+            },
+        )
+    }
+
+    override fun close() {
+        closed = true
+        statsScope.cancel()
+        runCatching { pc.close() }
+    }
+}
+
+/**
+ * webrtc-java'nın istatistik API'sini yansıma ile okur (sınıf/yöntem adlarına derleme zamanında bağlı değil).
+ * Başarısız olursa sessizce atlanır; bu durumda istatistik satırı boş kalır.
+ */
+private fun fetchStats(pc: RTCPeerConnection, done: (List<Pair<String, Map<String, Any?>>>) -> Unit) {
+    runCatching {
+        val callbackClass = Class.forName("dev.onvoid.webrtc.RTCStatsCollectorCallback")
+        val callback = java.lang.reflect.Proxy.newProxyInstance(callbackClass.classLoader, arrayOf(callbackClass)) { _, method, args ->
+            if (method.name == "onStatsDelivered") {
+                runCatching {
+                    val report = args!![0]
+                    val stats = report.javaClass.getMethod("getStats").invoke(report) as Map<*, *>
+                    done(
+                        stats.values.mapNotNull { stat ->
+                            if (stat == null) return@mapNotNull null
+                            val type = stat.javaClass.getMethod("getType").invoke(stat).toString()
+                            val attributes = (stat.javaClass.getMethod("getAttributes").invoke(stat) as Map<*, *>)
+                                .entries.associate { it.key.toString() to it.value }
+                            type to attributes
+                        },
+                    )
+                }
+            }
+            null
+        }
+        pc.javaClass.getMethod("getStats", callbackClass).invoke(pc, callback)
+    }
+}
+
+/** Ekranı webrtc-java'nın masaüstü kaynağıyla yakalar ve video parçası olarak gönderir. */
+private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Unit) : BasePeer(onSignal, onState, true) {
+    private var videoSource: VideoDesktopSource? = null
+    private var track: VideoTrack? = null
+
+    init {
+        try {
+            val screens = ScreenCapturer()
+            val screen = try {
+                val all = screens.desktopSources.sortedBy { it.id }
+                if (all.isEmpty()) error("Ekran kaynağı bulunamadı")
+                // Kaynak sırası her bağlantıda aynı olmayabilir; sıralayıp sabit bir indeks seçiyoruz.
+                // Fare enjeksiyonu aynı indeksteki ekranı kullanır (HostScreen).
+                val index = HostScreen.index.coerceIn(0, all.size - 1)
+                MediaDiagnostics.report("ekranlar: " + all.joinToString { "${it.title}#${it.id}" } + " → seçilen #$index")
+                all[index]
+            } finally {
+                runCatching { screens.dispose() }
+            }
+            MediaDiagnostics.report("ekran kaynağı: ${screen.title} (id ${screen.id})")
+            val source = VideoDesktopSource().apply {
+                setSourceId(screen.id, false) // ikinci parametre: kaynak bir pencere mi (hayır, ekran)
+                setFrameRate(FRAME_RATE)
+                // Not: yakalama boyutu sınırlanmaz. Sınırlamak ekranı kırpıp/oranını bozup dokunma konumlarını kaydırıyordu.
+                start()
+            }
+            videoSource = source
+            val videoTrack = factory.createVideoTrack("screen", source)
+            track = videoTrack
+            pc.addTrack(videoTrack, listOf("ultimatelink"))
+            MediaDiagnostics.report("video parçası eklendi, teklif hazırlanıyor")
+
+            pc.createOffer(
+                RTCOfferOptions(),
+                object : CreateSessionDescriptionObserver {
+                    override fun onSuccess(description: RTCSessionDescription) {
+                        val tuned = RTCSessionDescription(description.sdpType, SdpTuning.boostVideoBitrate(description.sdp))
+                        setLocal(tuned) {
+                            applyBitrateHints()
+                            onSignal(RtcOffer(tuned.sdp))
+                        }
+                    }
+
+                    override fun onFailure(error: String?) = fail(error)
+                },
+            )
+        } catch (e: Throwable) {
+            close()
+            throw e
+        }
+    }
+
+    override fun handleSignal(message: Message) {
+        when (message) {
+            is RtcAnswer -> applyRemote(message.sdp, RTCSdpType.ANSWER) {}
+            is RtcIce -> addIce(message)
+            else -> Unit
+        }
+    }
+
+    override fun onConnected() {
+        super.onConnected()
+        applyBitrateHints()
+    }
+
+    override fun close() {
+        super.close()
+        runCatching { videoSource?.stop() }
+        runCatching { videoSource?.dispose() }
+        runCatching { track?.dispose() }
+    }
+
+    private companion object {
+        const val FRAME_RATE = 60
+    }
+}
+
+/** Gelen video karelerini I420 → ARGB çevirip Compose bitmap'i olarak verir. */
+private class ViewerPeer(
+    onSignal: (Message) -> Unit,
+    private val onFrame: (ImageBitmap, String) -> Unit,
+    onState: (MediaState) -> Unit,
+) : BasePeer(onSignal, onState, false) {
+    private val converting = AtomicBoolean(false)
+    private var framesInSecond = 0
+    private var secondStart = System.nanoTime()
+    private var fps = 0
+
+    @Volatile
+    private var errorReported = false
+
+    private val sink = VideoTrackSink { frame ->
+        // Çevirme yetişemezse ara kareler atılır; her zaman en yeni kare gösterilir.
+        if (closed || !converting.compareAndSet(false, true)) return@VideoTrackSink
+        try {
+            val buffer = frame.buffer
+            val width = buffer.width
+            val height = buffer.height
+            val argb = ByteArray(width * height * 4)
+            VideoBufferConverter.convertFromI420(buffer, argb, FourCC.ARGB)
+            // libyuv "ARGB" bellekte B,G,R,A sırasıdır = Skia BGRA_8888.
+            val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+            val image = Image.makeRaster(info, argb, width * 4)
+            framesInSecond++
+            val now = System.nanoTime()
+            if (now - secondStart >= 1_000_000_000L) {
+                fps = (framesInSecond * 1_000_000_000L / (now - secondStart)).toInt()
+                framesInSecond = 0
+                secondStart = now
+            }
+            onFrame(image.toComposeImageBitmap(), "WebRTC • ${width}×${height} • $fps kare/sn")
+        } catch (e: Throwable) {
+            if (!errorReported) {
+                errorReported = true
+                MediaDiagnostics.report("kare dönüştürme hatası: $e")
+            }
+        } finally {
+            converting.set(false)
+        }
+    }
+
+    override fun onTrack(transceiver: RTCRtpTransceiver) {
+        val received = transceiver.receiver.track
+        MediaDiagnostics.report("parça alındı: ${received?.javaClass?.simpleName}")
+        if (received is VideoTrack) received.addSink(sink)
+    }
+
+    override fun handleSignal(message: Message) {
+        when (message) {
+            is RtcOffer -> applyRemote(message.sdp, RTCSdpType.OFFER) {
+                pc.createAnswer(
+                    RTCAnswerOptions(),
+                    object : CreateSessionDescriptionObserver {
+                        override fun onSuccess(description: RTCSessionDescription) {
+                            val tuned = RTCSessionDescription(description.sdpType, SdpTuning.boostVideoBitrate(description.sdp))
+                            setLocal(tuned) { onSignal(RtcAnswer(tuned.sdp)) }
+                        }
+
+                        override fun onFailure(error: String?) = fail(error)
+                    },
+                )
+            }
+            is RtcIce -> addIce(message)
+            else -> Unit
+        }
+    }
+}

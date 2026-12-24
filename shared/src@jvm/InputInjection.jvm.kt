@@ -1,0 +1,191 @@
+package org.percin.ultimatelink
+
+import org.percin.ultimatelink.protocol.FullscreenKind
+import org.percin.ultimatelink.protocol.MediaKey
+import org.percin.ultimatelink.protocol.RemoteService
+import org.percin.ultimatelink.protocol.PointerAction
+import org.percin.ultimatelink.protocol.PointerButton
+import org.percin.ultimatelink.protocol.RemotePointerEvent
+import org.percin.ultimatelink.protocol.SpecialKey
+import java.awt.GraphicsEnvironment
+import java.awt.MouseInfo
+import java.awt.Point
+import java.awt.Robot
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
+import java.awt.event.InputEvent
+import java.awt.event.KeyEvent
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * java.awt.Robot ile fare ve klavye enjeksiyonu.
+ * Notlar: macOS'ta Accessibility izni gerekir; Windows'ta yönetici (UAC) pencerelerine ve kilit
+ * ekranına girdi gönderilemez; Wayland'de çalışmaz.
+ */
+/**
+ * Yakalanan ve fareyle kontrol edilen ekran aynı olmalı. İndeks ULTIMATELINK_SCREEN ortam
+ * değişkeniyle (0, 1, ...) değiştirilebilir; varsayılan 0.
+ */
+internal object HostScreen {
+    val index: Int = System.getenv("ULTIMATELINK_SCREEN")?.toIntOrNull() ?: 0
+
+    fun bounds(): java.awt.Rectangle {
+        val devices = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
+        val device = devices.getOrNull(index.coerceIn(0, (devices.size - 1).coerceAtLeast(0)))
+            ?: GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
+        return device.defaultConfiguration.bounds
+    }
+}
+
+private class JvmInputInjector : InputInjector {
+    private val robot = Robot()
+    private val isMac = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
+
+    override val supportsTouchpad: Boolean get() = true
+
+    // Göreli hareket: kesirli konum tutulur (yavaş hareketlerde piksel kaybolmasın); fiziksel fare
+    // oynatılırsa gerçek konumdan devam edilir.
+    private var fx = 0.0
+    private var fy = 0.0
+    private var lastSet: Point? = null
+    private var scrollRemainder = 0f
+
+    @Synchronized
+    override fun moveBy(dx: Float, dy: Float) {
+        val current = MouseInfo.getPointerInfo()?.location ?: return
+        val last = lastSet
+        if (last == null || abs(current.x - last.x) > 2 || abs(current.y - last.y) > 2) {
+            fx = current.x.toDouble()
+            fy = current.y.toDouble()
+        }
+        val screens = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
+            .map { it.defaultConfiguration.bounds }
+        val minX = screens.minOfOrNull { it.x } ?: 0
+        val minY = screens.minOfOrNull { it.y } ?: 0
+        val maxX = screens.maxOfOrNull { it.x + it.width } ?: Int.MAX_VALUE
+        val maxY = screens.maxOfOrNull { it.y + it.height } ?: Int.MAX_VALUE
+        fx = (fx + dx).coerceIn(minX.toDouble(), (maxX - 1).toDouble())
+        fy = (fy + dy).coerceIn(minY.toDouble(), (maxY - 1).toDouble())
+        val x = fx.roundToInt()
+        val y = fy.roundToInt()
+        robot.mouseMove(x, y)
+        lastSet = Point(x, y)
+    }
+
+    override fun button(action: PointerAction, button: PointerButton) {
+        when (action) {
+            PointerAction.DOWN -> robot.mousePress(buttonMask(button))
+            PointerAction.UP -> robot.mouseRelease(buttonMask(button))
+            else -> Unit
+        }
+    }
+
+    @Synchronized
+    override fun scrollBy(amount: Float) {
+        scrollRemainder += amount
+        val notches = scrollRemainder.toInt()
+        if (notches != 0) {
+            scrollRemainder -= notches
+            robot.mouseWheel(notches.coerceIn(-MAX_NOTCHES, MAX_NOTCHES))
+        }
+    }
+
+    @Volatile
+    private var problemListener: ((String) -> Unit)? = null
+
+    override fun setProblemListener(listener: ((String) -> Unit)?) {
+        problemListener = listener
+    }
+
+    override fun pressMedia(key: MediaKey) = MediaKeys.press(key) { problemListener?.invoke(it) }
+
+    override fun openService(service: RemoteService): String? = ServiceLauncher.open(service)
+
+    override fun fullscreen(kind: FullscreenKind) {
+        val mac = System.getProperty("os.name").orEmpty().lowercase().let { "mac" in it || "darwin" in it }
+        val keys = when {
+            kind == FullscreenKind.VIDEO -> intArrayOf(KeyEvent.VK_F)
+            mac -> intArrayOf(KeyEvent.VK_CONTROL, KeyEvent.VK_META, KeyEvent.VK_F)
+            else -> intArrayOf(KeyEvent.VK_F11)
+        }
+        keys.forEach { robot.keyPress(it) }
+        keys.reversed().forEach { robot.keyRelease(it) }
+    }
+
+    override fun inject(event: RemotePointerEvent) {
+        val bounds = HostScreen.bounds()
+        val x = bounds.x + (event.x.coerceIn(0f, 1f) * (bounds.width - 1)).roundToInt()
+        val y = bounds.y + (event.y.coerceIn(0f, 1f) * (bounds.height - 1)).roundToInt()
+        robot.mouseMove(x, y)
+        when (event.action) {
+            PointerAction.MOVE -> Unit
+            PointerAction.DOWN -> robot.mousePress(buttonMask(event.button))
+            PointerAction.UP -> robot.mouseRelease(buttonMask(event.button))
+            PointerAction.SCROLL -> {
+                val notches = event.scrollY.roundToInt()
+                    .let { if (it == 0 && event.scrollY != 0f) (if (event.scrollY > 0f) 1 else -1) else it }
+                if (notches != 0) robot.mouseWheel(notches.coerceIn(-MAX_NOTCHES, MAX_NOTCHES))
+            }
+        }
+    }
+
+    /**
+     * Metni panoya koyup yapıştırır (Ctrl/Cmd+V). Tek tek tuş basmak klavye düzenine ve Unicode'a
+     * bağlı olduğundan bu yol Türkçe karakterlerde ve emojide de çalışır. Önceki pano içeriği
+     * en iyi çabayla geri yüklenir.
+     */
+    override fun typeText(text: String) {
+        if (text.isEmpty()) return
+        if (text == "\n") {
+            pressKey(SpecialKey.ENTER)
+            return
+        }
+        val clipboard = Toolkit.getDefaultToolkit().systemClipboard
+        val previous = runCatching { clipboard.getContents(null) }.getOrNull()
+        clipboard.setContents(StringSelection(text.take(MAX_TEXT_LENGTH)), null)
+        val modifier = if (isMac) KeyEvent.VK_META else KeyEvent.VK_CONTROL
+        robot.keyPress(modifier)
+        robot.keyPress(KeyEvent.VK_V)
+        robot.keyRelease(KeyEvent.VK_V)
+        robot.keyRelease(modifier)
+        robot.delay(PASTE_SETTLE_MS) // Uygulama yapıştırmayı okumadan panoyu geri yükleme.
+        previous?.let { runCatching { clipboard.setContents(it, null) } }
+    }
+
+    override fun pressKey(key: SpecialKey) {
+        val code = when (key) {
+            SpecialKey.ENTER -> KeyEvent.VK_ENTER
+            SpecialKey.BACKSPACE -> KeyEvent.VK_BACK_SPACE
+            SpecialKey.DELETE -> KeyEvent.VK_DELETE
+            SpecialKey.TAB -> KeyEvent.VK_TAB
+            SpecialKey.ESCAPE -> KeyEvent.VK_ESCAPE
+            SpecialKey.UP -> KeyEvent.VK_UP
+            SpecialKey.DOWN -> KeyEvent.VK_DOWN
+            SpecialKey.LEFT -> KeyEvent.VK_LEFT
+            SpecialKey.RIGHT -> KeyEvent.VK_RIGHT
+            SpecialKey.HOME -> KeyEvent.VK_HOME
+            SpecialKey.END -> KeyEvent.VK_END
+            SpecialKey.PAGE_UP -> KeyEvent.VK_PAGE_UP
+            SpecialKey.PAGE_DOWN -> KeyEvent.VK_PAGE_DOWN
+            SpecialKey.SPACE -> KeyEvent.VK_SPACE
+        }
+        robot.keyPress(code)
+        robot.keyRelease(code)
+    }
+
+    private fun buttonMask(button: PointerButton): Int = when (button) {
+        PointerButton.LEFT -> InputEvent.BUTTON1_DOWN_MASK
+        PointerButton.MIDDLE -> InputEvent.BUTTON2_DOWN_MASK
+        PointerButton.RIGHT -> InputEvent.BUTTON3_DOWN_MASK
+    }
+
+    private companion object {
+        const val MAX_NOTCHES = 10
+        const val MAX_TEXT_LENGTH = 1000
+        const val PASTE_SETTLE_MS = 120
+    }
+}
+
+actual fun createInputInjector(): InputInjector? =
+    if (GraphicsEnvironment.isHeadless()) null else runCatching { JvmInputInjector() }.getOrNull()

@@ -1,0 +1,74 @@
+# UltimateLink — mimari ve yol haritası
+
+Her cihaz hem **host** (ekranı paylaşan / kontrol edilen) hem **viewer** (izleyen / kontrol eden) olabilir.
+Roller oturum bazında belirlenir.
+
+## Mevcut durum (Faz 0–1 tabanı)
+
+| Katman | Paket | Durum |
+|---|---|---|
+| Protokol | `protocol/` | `DeviceInfo`, `Hello`, `SessionRequest/Response`, `Ping/Pong`, `Bye`, `Frame`, `RemotePointerEvent`, `RemoteTextEvent`, `RemoteKeyEvent`, `FrameAck`; uzunluk önekli paketler (JSON mesajlar + ikili `Frame`) |
+| Keşif | `net/Discovery.kt` | İsteğe bağlı keşif: açılışta ve yenile düğmesine basınca tek tur (3 UDP anonsu + TCP alt ağ taraması + 4 sn dinleme), tur sonunda görülmeyen cihazlar düşer; sürekli yayın yok; kendini süzme, adres normalizasyonu, ekranda tanılama satırı |
+| Taşıma | `net/Control.kt` | TCP kontrol kanalı: sunucu + istemci, `[uzunluk][tür][gövde]` paketleri (tür 0 JSON, tür 1 ham JPEG kare) |
+| Uygulama | `AppController.kt` | Keşif + sunucu yaşam döngüsü, oturum isteği/onayı |
+| UI | `ui/MainScreen.kt` | Cihaz listesi, elle IP, host onay penceresi, oturum durumu |
+| Ekran akışı | `ScreenCapture*.kt`, `AppController.streamScreen` | Masaüstü host (java.awt.Robot) → JPEG/Base64 `Frame` → izleyici. Ham JPEG ikili pakette (Base64/JSON yok), ~30 kare/sn hedefi, yakalama/gönderim/ack boru hattı. Uyarlanabilir: ack penceresi (2 kare), RTT'ye göre 5 kalite seviyesi (640–1920px), değişmeyen ekran gönderilmez, durağan ekranda yüksek kaliteli kare, izleyicide yalnızca son kare çözülür |
+| Fare girdisi | `InputInjection*.kt`, `RemotePointerEvent`, `ui/MainScreen.kt` | Kontrol modunda dokunma/fare → normalize koordinat → masaüstü host'ta `Robot`; yetki kontrolü host'ta (yalnızca onaylı KONTROL oturumu) |
+| Klavye girdisi | `RemoteTextEvent`, `RemoteKeyEvent`, `InputInjection.jvm.kt` | Metin host'ta panoya konup Ctrl/Cmd+V ile yapıştırılır (Unicode/Türkçe sorunsuz); Enter, Backspace, Tab, Esc, oklar, Home/End, PgUp/PgDn düğmeleri `Robot` ile |
+| Android izleyici arayüzü | `ui/MainScreen.kt`, `MainActivity.kt`, manifest | Tam ekran (sistem çubukları gizli), yüzen kontrol çubuğu, açılır klavye paneli; ekran döndürmede Activity yeniden oluşmaz (`configChanges`) → bağlantı kopmaz |
+| WebRTC (aşama 1a/1b) | `MediaEngine*.kt`, `Protocol.kt` (`Rtc*`), `AppController` | Masaüstü host → masaüstü izleyici: webrtc-java 1.0.2, host video parçası gönderir, izleyici I420→bitmap çevirir; SDP/ICE kontrol kanalından; 10 sn içinde bağlanmazsa ya da hata olursa otomatik JPEG akışına dönüş. Android izleyici (aşama 1b): Google org.webrtc (stream-webrtc-android 1.3.10), `SurfaceViewRenderer` ile yerel çizim (`RemoteVideoSurface`), dokunma katmanı üstte; iOS şimdilik JPEG |
+| Android host (ekran paylaşımı) | `MediaEngine.android.kt`, `ScreenShareService.kt`, `MainActivity.kt` | MediaProjection izni → `mediaProjection` türünde ön plan servisi → `ScreenCapturerAndroid` → WebRTC (≤1920px, 30 kare/sn). SDP'ye başlangıç/alt/üst bit hızı ipuçları (`SdpTuning`) eklenir: WebRTC "yavaş başlayıp hızlanma" olmaz. Yalnızca izleme; kontrol (erişilebilirlik servisi) sonraki adım. JPEG yedeği yok: WebRTC kurulamazsa oturum kapanır |
+| Android host kontrolü | `ControlAccessibilityService.kt`, `InputInjection.android.kt`, `AndroidInput.kt` | Erişilebilirlik Servisi (elle açılır): dokunma, uzun basma, kaydırma (parmak yolu bırakınca tek hareket olarak oynatılır), metin (imlece ekler), Backspace/Enter; Esc=Geri, Home=Ana ekran, End=Son uygulamalar, PgUp/PgDn=kaydır. Servis kapalıyken KONTROL isteği reddedilir |
+| Görüntüsüz mod (touchpad) | `SessionMode.INPUT_ONLY`, `TouchpadScreen.kt`, `MediaKeys.jvm.kt`, `InputInjection*.kt`, `AppController.kt` | Ekran yakalama/WebRTC hiç başlamaz. Göreli fare (hızlanma izleyicide), tık/çift tık/sürükle-bırak/sağ tık/tekerlek, yazı ve yön tuşları, medya ve ses tuşları (macOS: osascript, Windows: PowerShell SendKeys, Linux: xdotool/playerctl/pactl). Host yalnızca masaüstü (JVM); Android host reddeder. Protokol sürümü 2 |
+
+**Henüz yok:** fiziksel klavye kısayolları (Ctrl+C gibi tuş kombinasyonları), Android host (MediaProjection + AccessibilityService), iOS host, WebRTC iOS (Amper+CocoaPods engeli), kalıcı kimlik, eşleşme/şifreleme.
+
+## Kararlar
+
+- **Gömülü sunucu:** Ktor Server modülü yok. Her cihaz kendi içinde TCP dinler (`ktor-network`).
+- **Kontrol kanalı:** uzunluk önekli paketler; mesajlar JSON, ekran karesi ikili. Çerçeveleme `ControlConnection` içinde.
+- **Keşif:** v1'de UDP broadcast (tüm platformlarda aynı ortak kod). mDNS ve alt ağ taraması yedek olarak Faz 1.5'te.
+- **Medya:** WebRTC (`webrtc-kmp`: Android/iOS, masaüstü JVM için `webrtc-java`). Kontrol kanalı sinyalleşme için kullanılır.
+- **Masaüstü:** Compose Desktop (JVM). **Quest:** Android'in `quest` flavor'ı; spatial VR arayüzü v2.
+
+## Faz planı
+
+0. İskelet + üç spike: (a) masaüstü yakalama + Compose'a çizme, (b) iOS Local Network izni, (c) Android AccessibilityService girdi.
+1. Keşif ← *burada*
+2. Eşleşme: PIN/QR, kalıcı kimlik, public key pinning, "güvenilen cihaz" listesi, oturum onayı.
+3. Ekran akışı: önce masaüstü↔masaüstü, sonra Android host, iOS viewer.
+4. Girdi: masaüstü host (SendInput/CGEvent/uinput), Android host (AccessibilityService).
+5. Zor hedefler: iOS ReplayKit broadcast host, Quest flavor, Linux Wayland (portal + PipeWire).
+6. Cilalama: yeniden bağlanma, adaptif bitrate, pano, ses, dosya aktarımı, CI paketleme matrisi.
+
+## Platform notları
+
+- **Android:** MediaProjection + foreground service (Android 14+ `mediaProjection` türü). Keşif için
+  `CHANGE_WIFI_MULTICAST_STATE` izni manifestte hazır; gerekirse `MulticastLock` eklenecek.
+- **iOS:** Local Network izni (`NSLocalNetworkUsageDescription`) eklendi. İlk yerel trafikte sistem sorar.
+  Dışarıdan girdi enjeksiyonu iOS'ta mümkün değil → iOS yalnızca viewer / sınırlı host.
+- **Windows:** UAC ve kilit ekranı kontrol edilemez; ilk çalıştırmada güvenlik duvarı izni gerekir.
+- **Yeni arayüz (frontend-design):** `Theme.kt` (sis grisi/lacivert/petrol, mercan yalnızca bağlantıyı kes ve hata, açık+koyu), ana ekranda tek liste, cihaz satırında güven sırasıyla İzle/Görüntüsüz/Kontrol, PIN rakam hücreleri, izinler ve tanılama daralan bölümlerde. Touchpad ekranı: tam alan yüzey, yönerge ilk dokunuşta kaybolur, imleç hızı altta, medya düğmeleri büyük (oynat/duraklat tek dolu), tek kırmızı Kes düğmesi.
+- **PIN ile eşleşme ve kademeli güven:** istemci istek atınca host ekranında 6 haneli PIN çıkar, istemci girince bağlanır (PIN ağa çıkmaz; kanala bağlı HMAC gider, 3 deneme, 90 sn). Host "hatırla" derse yalnızca istenen yöntem ve altı için PIN'siz/izinsiz bağlanılır: Kontrol hepsini, Görüntüsüz izlemeyi de, İzleme yalnızca izlemeyi kapsar. Steam Link gibi: host PIN'i gösterir, istemci girer; güvenlik kodu yalnızca bilgi amaçlı küçük satırdır (zorunlu karşılaştırma yok). Üst yönteme ilk istek yine PIN ister, hatırlanırsa düzey yükselir. Belirteç şifreli kanalda verilir, her bağlantıda challenge + kanal bağlama değeriyle HMAC kanıtı sunulur. Cihaz kimliği kalıcı (`TrustStore`, `PlatformStorage`). Ana ekrandaki "Güvenilen cihazlar" kartından kaldırılır.
+- **Güvenlik sertleştirmesi (inceleme sonrası):** Android yedeği kapalı; host'a gelen paket üst sınırı 256 KB, eşzamanlı bağlantı sınırı (toplam 32, adres başına 6), oturumsuz bağlantıda 60 sn boşta zaman aşımı; onay penceresi kaynak IP'yi gösterir, tek bekleyen istek (yenisi meşgul diye reddedilir), adres başına 3 başarısız PIN sonrası 5 dk kilit; cihaz adları temizlenir (kontrol/yön karakterleri atılır, 48 karakter), keşif listesi 256 ile sınırlı; hatırlanan cihaz 90 gün kullanılmazsa düşer; JVM ayar dosyası baştan 0600 ve atomik yazılır; iOS'ta belirteçler Keychain'de (bu cihaza özel). Bilerek bırakılanlar: ilk eşleşmede aktif araya girme (PAKE yok, güvenlik kodu isteğe bağlı), yazılan metnin pano üzerinden gitmesi.
+- **Şifreli kanal (Faz 2):** her bağlantıda geçici ECDH P-256 anlaşması, HKDF-SHA256 ile yön başına AES-256-GCM anahtarı; tüm paketler (JSON, JPEG kareleri, WebRTC sinyali, girdi) şifreli, sayaçlı ilişkili veriyle tekrar oynatmaya karşı korunur (`SecureChannel.kt`, `Control.kt`). Aradaki adamı yakalamak için iki ekranda 6 haneli güvenlik kodu gösterilir; host onay penceresinde karşılaştırılır. Protokol sürümü 3. Kütüphane: cryptography-kotlin 0.6.0. WebRTC medyası zaten DTLS-SRTP. Eksik: UDP keşif paketleri açık (yalnızca cihaz adı/id), cihazlar arası kalıcı kimlik anahtarı (TOFU) yok.
+- **Medya tuşları:** macOS'ta ses/sessiz AppleScript ses ayarıyla (HDMI/ekran çıkışında yazılımla ayarlanamaz, host bunu izleyiciye bildirir), oynat/duraklat/sonraki/önceki NSSystemDefined olayıyla; sistem aracı hata verirse host `HostNotice` ile bildirir. Yazı alanında görünmez karakter sayesinde telefon klavyesinin silme tuşu Backspace olarak gider (`RemoteTextInput.kt`).
+- **Girdi tanılaması:** host artık girdi hatasını yutmaz (host durum satırı + izleyiciye `HostNotice`); macOS'ta Erişilebilirlik/Ekran Kaydı izni JNA ile sistemden okunur (`MacPermissions.jvm.kt`), izin yoksa oturum nedenini söyleyerek reddedilir ve sistem izin penceresi açılır.
+- **macOS izin kartı:** ana ekranda "Erişilebilirlik ayarı" / "Ekran Kaydı ayarı" düğmeleri Sistem Ayarları'nı açar, "Erişilebilirliği kontrol et" imleci 1 piksel oynatıp izni dener (`MacPermissions.jvm.kt`, `PermissionsCard.kt`).
+- **macOS geliştirme döngüsü:** `bash tools/mac-run.sh` (IDE'de `.run/UltimateLink (Mac .app)`): jar'ı derler, `~/Applications/UltimateLink.app` içine koyar, sabit sertifikayla (`UltimateLink Dev`) imzalar, `open` ile başlatır. İzinler derlemeler arasında kalır. Zip'ten sonra `bash tools/fix-perms.sh`.
+- **macOS paketleme:** `bash tools/make-mac-app.sh` → `build/mac-app/UltimateLink.app` (jpackage; izinler paket kimliğiyle verilir, IDE/`java` sürecine güvenme).
+- **macOS:** Ekran izleme/kontrol için Screen Recording + Accessibility; görüntüsüz modda yalnızca Accessibility (fare, klavye ve medya tuşları için).
+- **Quest:** MediaProjection yalnızca yayın/cast/ekran paylaşımı amacıyla kullanılabilir (Meta politikası).
+
+## Bilinen tuzaklar (kodda karşılığı var)
+
+- Kendi cihazını keşfetme → `id` ile süzülür.
+- IPv6'ya eşlenmiş IPv4 (`::ffff:a.b.c.d`) ve scope id → `normalizeHost`.
+- Dinleyiciyi önce bind et, sonra duyur → `UdpDiscovery.run`.
+- Ağ I/O'su `Dispatchers.IO` üzerinde → `SelectorManager(Dispatchers.IO)`.
+- **Masaüstü sistem tepsisi:** pencere kapanınca uygulama tepsiye iner (keşif ve sunucu çalışır, cihaz uzaktan kontrol edilebilir kalır); tepsi menüsünden göster/çık. Pencere gizliyken gelen bağlantı isteğinde pencere öne gelir ve bildirim gösterilir. Tepsi desteklenmiyorsa pencere kapanınca çıkılır.
+- **Ayarlar ekranı (sağ üst çark):** tema (sistem/açık/koyu), cihaz adı (yeniden başlatınca geçerli), oturum sürerken ekranı/sistemi uyanık tut (Android: ekranı açık tut bayrağı; macOS `caffeinate`, Windows `SetThreadExecutionState`, Linux `systemd-inhibit`), cihaz izinleri, güvenilen cihazlar, tanılama. Ayarlar `AppSettings` ile kalıcı. İmleç hızı touchpad ekranında kaldı.
+- **Görüntüsüz: hizmetler ve tam ekran:** touchpad ekranında Netflix, YouTube, Disney+, Prime Video, Apple TV, Exxen, Twitch, Spotify düğmeleri; host uygulama yüklüyse onu (macOS `open -a`, Windows URI şeması), yoksa sitesini varsayılan tarayıcıda açar. İstemci yalnızca hizmet kimliği gönderir (adres/komut gönderilemez). "Tam ekran" = F tuşu (oynatıcı), "Pencere tam ekran" = macOS Ctrl+Cmd+F / diğerleri F11.
+- **Wake-on-LAN:** masaüstü cihazlar MAC adreslerini duyurur (`DeviceInfo.macs`); görülen cihazlar `KnownDevices` ile saklanır, kapalıyken listede "Çevrimdışı" + "Uyandır" (UDP 9/7 yayın, 3 deneme, ardından 3 yeniden tarama). Android/iOS MAC'i uygulamalara vermediği için uyandırılamaz, ama başkalarını uyandırabilir. Cihazda BIOS/OS'ta WoL açık olmalı (çoğunlukla yalnızca kablolu).
+- **Ayarlar > Uzaktan uyandırma:** masaüstünde Wake-on-LAN durumu işletim sisteminden okunup gösterilir (macOS `pmset` womp, Windows `Get-NetAdapterPowerManagement`, Linux `ethtool`); okunamazsa "bilinmiyor" ve nasıl açılacağı yazılır.
+

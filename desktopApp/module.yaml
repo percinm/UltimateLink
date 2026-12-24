@@ -1,0 +1,17 @@
+product: jvm/app
+
+dependencies:
+  - //shared
+  - $compose.ui
+  - $compose.preview
+  # Skia'nın macOS/Windows/Linux yerel kütüphanesi (libskiko-*.dylib). Eksikse paketlenmiş uygulama açılmaz.
+  - $compose.desktop.currentOs
+  - $libs.kotlinx.coroutines.swing
+  - $libs.logback.classic
+
+settings:
+  compose: enabled
+  jvm:
+    # Mac'teki JDK 21 ile de çalışsın (varsayılan hedef Java 25 sınıf sürümü 69 üretiyor).
+    release: 21
+    mainClass: org.percin.ultimatelink.MainKt

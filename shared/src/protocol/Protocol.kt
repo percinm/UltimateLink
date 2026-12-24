@@ -1,0 +1,286 @@
+package org.percin.ultimatelink.protocol
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/** Protokol sürümü. Uyumsuz sürümler el sıkışmada reddedilir. */
+const val PROTOCOL_VERSION = 3
+
+/** Hem UDP keşif hem TCP kontrol kanalı için varsayılan port. */
+const val DEFAULT_PORT = 47821
+
+enum class DevicePlatform(val label: String) {
+    ANDROID("Android"),
+    IOS("iOS"),
+    WINDOWS("Windows"),
+    MACOS("macOS"),
+    LINUX("Linux"),
+    QUEST("Meta Quest"),
+    UNKNOWN("Bilinmeyen"),
+}
+
+enum class SessionMode(val label: String) {
+    /** Karşı cihazın ekranını sadece izle. */
+    VIEW("İzleme"),
+
+    /** Ekranı izle ve girdi gönder. */
+    CONTROL("Kontrol"),
+
+    /**
+     * Görüntüsüz mod: ekran akışı yok, yalnızca göreli fare (touchpad), klavye ve medya tuşları.
+     * Host ekran yakalamaz (macOS'ta Screen Recording izni gerekmez, CPU boşta kalır).
+     */
+    INPUT_ONLY("Görüntüsüz"),
+    ;
+
+    /**
+     * Güven sırası: Kontrol > Görüntüsüz > İzleme. "Hatırla" ile verilen düzey kendisini ve altındaki yöntemleri kapsar
+     * (Kontrol hepsini; Görüntüsüz izlemeyi de; İzleme yalnızca izlemeyi).
+     */
+    val trustRank: Int get() = when (this) {
+        VIEW -> 0
+        INPUT_ONLY -> 1
+        CONTROL -> 2
+    }
+
+    /** Bu düzeyde verilmiş güven, [requested] yöntemini de kapsar mı. */
+    fun covers(requested: SessionMode): Boolean = trustRank >= requested.trustRank
+
+    /** Bu modda host, izleyiciden gelen girdiyi uygular. */
+    val allowsInput: Boolean get() = this != VIEW
+
+    /** Bu modda host ekranı yakalayıp gönderir. */
+    val streamsScreen: Boolean get() = this != INPUT_ONLY
+}
+
+/**
+ * Bir cihazın kimliği. Hem UDP anons paketi hem de Hello mesajı bunu taşır.
+ * [id] şimdilik her açılışta rastgele üretilir; Faz 2'de kalıcı kimlik + anahtar çiftine geçilecek.
+ */
+@Serializable
+data class DeviceInfo(
+    val id: String,
+    val name: String,
+    val platform: DevicePlatform = DevicePlatform.UNKNOWN,
+    val controlPort: Int = DEFAULT_PORT,
+    val protocolVersion: Int = PROTOCOL_VERSION,
+    /** Ağ kartı adresleri (12 onaltılık hane, küçük harf). Wake-on-LAN için başkaları cihaz kapalıyken uyandırabilsin diye duyurulur. */
+    val macs: List<String> = emptyList(),
+)
+
+/**
+ * Karşıdan gelen cihaz bilgisini arayüze girmeden önce temizler: kontrol ve biçim karakterleri (yön değiştirme gibi)
+ * atılır, ad kısaltılır; kimlik ya da port geçersizse `null` döner (kayıt reddedilir).
+ */
+fun DeviceInfo.sanitizedOrNull(): DeviceInfo? {
+    if (id.isEmpty() || id.length > 64 || controlPort !in 1..65535) return null
+    val clean = name
+        .filter { !it.isISOControl() && it.category != CharCategory.FORMAT }
+        .trim()
+        .take(48)
+        .ifEmpty { "Bilinmeyen cihaz" }
+    val cleanMacs = macs.map { it.lowercase() }.filter { m -> m.length == 12 && m.all { it in '0'..'9' || it in 'a'..'f' } }
+        .distinct().take(4)
+    return copy(name = clean, macs = cleanMacs)
+}
+
+/** TCP kontrol kanalında satır satır (NDJSON) taşınan mesajlar. */
+@Serializable
+sealed interface Message
+
+@Serializable
+@SerialName("hello")
+data class Hello(
+    val device: DeviceInfo,
+    /** Host'un bu bağlantı için ürettiği rastgele değer; güvenilen istemci bununla HMAC kanıtı üretir. */
+    val challenge: String? = null,
+) : Message
+
+/** Şifreli kanal kurulumu: geçici ECDH P-256 genel anahtarı (RAW, onaltılık). Bundan sonraki her paket AES-GCM ile şifrelenir. */
+@Serializable
+@SerialName("key_exchange")
+data class KeyExchange(val publicKey: String) : Message
+
+/** Host → istemci: bu isteği kabul etmek için host ekranındaki PIN'i gir. [attemptsLeft] kalan deneme hakkı. */
+@Serializable
+@SerialName("pin_required")
+data class PinRequired(val attemptsLeft: Int) : Message
+
+/** İstemci → host: HMAC(PIN, kanal bağlama değeri). PIN'in kendisi gönderilmez. */
+@Serializable
+@SerialName("pin_answer")
+data class PinAnswer(val proof: String) : Message
+
+@Serializable
+@SerialName("session_request")
+data class SessionRequest(
+    val mode: SessionMode,
+    /** İzleyici WebRTC ile görüntü alabiliyor. */
+    val webrtc: Boolean = false,
+    /** HMAC-SHA256(belirteç, challenge|istemciId|mod); belirtecin kendisi artık ağa çıkmaz. */
+    val trustProof: String? = null,
+) : Message
+
+@Serializable
+@SerialName("session_response")
+data class SessionResponse(
+    val accepted: Boolean,
+    val reason: String? = null,
+    /** Host görüntüyü WebRTC ile gönderecek (teklif [RtcOffer] ile gelir). Değilse JPEG [Frame]'ler gelir. */
+    val webrtc: Boolean = false,
+    /** Kullanıcı "bu cihazı hatırla" dediyse host'un istemciye verdiği gizli belirteç; istemci saklar. */
+    val trustToken: String? = null,
+) : Message
+
+@Serializable
+@SerialName("ping")
+data class Ping(val ts: Long = 0) : Message
+
+@Serializable
+@SerialName("pong")
+data class Pong(val ts: Long = 0) : Message
+
+/**
+ * Host'tan izleyiciye: oturumu bozmayan ama kullanıcının bilmesi gereken bir durum (ör. macOS izni eksik,
+ * girdi uygulanamadı). İzleyici ekranda gösterir.
+ */
+@Serializable
+@SerialName("notice")
+data class HostNotice(val text: String) : Message
+
+@Serializable
+@SerialName("bye")
+data class Bye(val reason: String? = null) : Message
+
+/** WebRTC sinyalleşmesi (kontrol kanalı üzerinden): host teklif verir, izleyici cevaplar. */
+@Serializable
+@SerialName("rtc_offer")
+data class RtcOffer(val sdp: String) : Message
+
+@Serializable
+@SerialName("rtc_answer")
+data class RtcAnswer(val sdp: String) : Message
+
+@Serializable
+@SerialName("rtc_ice")
+data class RtcIce(val sdpMid: String? = null, val sdpMLineIndex: Int = 0, val candidate: String) : Message
+
+/** İzleyiciden host'a: WebRTC kurulamadı, JPEG akışına dön. */
+@Serializable
+@SerialName("rtc_failed")
+data class RtcFailed(val reason: String? = null) : Message
+
+/**
+ * Ekran karesi: ham JPEG baytları. Bu mesaj JSON'a çevrilmez; `ControlConnection` onu ikili pakette
+ * taşır (Base64/JSON şişmesi ve ayrıştırma maliyeti yok). Faz 3'te WebRTC medya kanalına geçilince
+ * kalkacak; kontrol kanalı yalnızca sinyalleşme için kullanılacak.
+ */
+@Serializable
+@SerialName("frame")
+class Frame(val seq: Long, val width: Int, val height: Int, val jpeg: ByteArray) : Message
+
+/**
+ * İzleyiciden host'a: [seq] numaralı kare alındı/çözüldü. Host bununla hem aynı anda uçuşta olan
+ * kare sayısını sınırlar hem de gidiş-dönüş süresinden kalite seviyesini ayarlar.
+ */
+@Serializable
+@SerialName("frame_ack")
+data class FrameAck(val seq: Long) : Message
+
+enum class PointerAction { MOVE, DOWN, UP, SCROLL }
+
+enum class PointerButton { LEFT, RIGHT, MIDDLE }
+
+/**
+ * İzleyiciden host'a fare olayı. Koordinatlar karenin kendisine göre 0..1 normalize edilir
+ * (host kendi çözünürlüğüne çevirir; gönderilen karenin küçültülmüş olması fark etmez).
+ * [scrollY] pozitifse aşağı kaydır. Host yalnızca KONTROL modundaki oturumlarda uygular.
+ */
+@Serializable
+@SerialName("pointer")
+data class RemotePointerEvent(
+    val action: PointerAction,
+    val x: Float,
+    val y: Float,
+    val button: PointerButton = PointerButton.LEFT,
+    val scrollY: Float = 0f,
+) : Message
+
+enum class SpecialKey {
+    ENTER, BACKSPACE, DELETE, TAB, ESCAPE,
+    UP, DOWN, LEFT, RIGHT,
+    HOME, END, PAGE_UP, PAGE_DOWN,
+    SPACE,
+}
+
+/**
+ * İzleyiciden host'a yazılan metin. Tuş eşlemesi klavye düzenine bağlı olduğundan host metni
+ * panoya koyup yapıştırır (Unicode/Türkçe karakterler sorunsuz gider). Yalnızca KONTROL oturumunda uygulanır.
+ */
+@Serializable
+@SerialName("text")
+data class RemoteTextEvent(val text: String) : Message
+
+/** İzleyiciden host'a tek bir özel tuş basışı (bas + bırak). Yalnızca KONTROL oturumunda uygulanır. */
+@Serializable
+@SerialName("key")
+data class RemoteKeyEvent(val key: SpecialKey) : Message
+
+/**
+ * Görüntüsüz mod (touchpad): göreli fare hareketi, [dx]/[dy] host ekran pikseli cinsindendir
+ * (hızlanma izleyicide uygulanır). Yalnızca [SessionMode.allowsInput] oturumlarında uygulanır.
+ */
+@Serializable
+@SerialName("move")
+data class RemoteMoveEvent(val dx: Float, val dy: Float) : Message
+
+/** Görüntüsüz mod: imlecin bulunduğu yerde fare düğmesi bas/bırak ([PointerAction.DOWN] / [PointerAction.UP]). */
+@Serializable
+@SerialName("button")
+data class RemoteButtonEvent(val action: PointerAction, val button: PointerButton = PointerButton.LEFT) : Message
+
+/** Görüntüsüz mod: tekerlek. [amount] fare tekerleği çentiği cinsinden; pozitif = aşağı. Kesirli olabilir. */
+@Serializable
+@SerialName("scroll")
+data class RemoteScrollEvent(val amount: Float) : Message
+
+enum class MediaKey { PLAY_PAUSE, NEXT, PREVIOUS, STOP, VOLUME_UP, VOLUME_DOWN, MUTE }
+
+/** Medya/ses tuşu (bas + bırak). Yalnızca [SessionMode.allowsInput] oturumlarında uygulanır. */
+@Serializable
+@SerialName("media")
+data class RemoteMediaEvent(val key: MediaKey) : Message
+
+/**
+ * Host'ta açılabilen hazır hizmetler. İstemci yalnızca bu kimliği gönderir; hangi uygulamanın ya da adresin
+ * açılacağını host bilir (rastgele adres/komut gönderilemez). Uygulama yoksa host sitesini tarayıcıda açar.
+ */
+enum class RemoteService(val label: String) {
+    NETFLIX("Netflix"),
+    YOUTUBE("YouTube"),
+    DISNEY_PLUS("Disney+"),
+    PRIME_VIDEO("Prime Video"),
+    APPLE_TV("Apple TV"),
+    EXXEN("Exxen"),
+    TWITCH("Twitch"),
+    SPOTIFY("Spotify"),
+}
+
+/** Hizmeti aç. Yalnızca [SessionMode.allowsInput] oturumlarında uygulanır. */
+@Serializable
+@SerialName("open-service")
+data class RemoteOpenServiceEvent(val service: RemoteService) : Message
+
+/** [VIDEO]: oynatıcının tam ekranı (F tuşu: Netflix, YouTube vb.). [WINDOW]: pencerenin tam ekranı (macOS Ctrl+Cmd+F, diğerleri F11). */
+enum class FullscreenKind { VIDEO, WINDOW }
+
+@Serializable
+@SerialName("fullscreen")
+data class RemoteFullscreenEvent(val kind: FullscreenKind) : Message
+
+val ProtocolJson: Json = Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+    encodeDefaults = true
+}

@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">UltimateLink</string>
+    <string name="accessibility_label">UltimateLink kontrol</string>
+    <string name="accessibility_description">Başka bir cihazdan gelen onaylı dokunma, kaydırma ve yazma isteklerini bu cihazda uygular. Yalnızca siz bir bağlantıyı onayladığınızda ve oturum \"Kontrol\" modundayken çalışır.</string>
+</resources>
