@@ -1,0 +1,49 @@
+package org.percin.ultimatelink
+
+import kotlinx.coroutines.CompletableDeferred
+import org.percin.ultimatelink.net.ControlConnection
+import org.percin.ultimatelink.protocol.DeviceInfo
+import org.percin.ultimatelink.protocol.SessionMode
+
+// Oturum ve onay akışının veri sınıfları. AppController'dan ayrıldı.
+
+/** Bu cihazın oturumdaki rolü. HOST: ekranı paylaşan/kontrol edilen. VIEWER: izleyen/kontrol eden. */
+enum class SessionRole { HOST, VIEWER }
+
+class ActiveSession(
+    val peer: DeviceInfo,
+    val mode: SessionMode,
+    val role: SessionRole,
+    val connection: ControlConnection,
+)
+
+/** Karşı cihazdan gelen, kullanıcı onayı bekleyen oturum isteği. */
+class IncomingRequest(
+    val peer: DeviceInfo,
+    val mode: SessionMode,
+    /** İki ekranda da görünen 6 haneli kod; farklıysa aradaki biri vardır, reddedilmelidir. */
+    val verificationCode: String,
+    /** Host ekranında gösterilen, istemcinin girmesi gereken 6 haneli PIN. */
+    val pin: String,
+    /** İsteğin geldiği ağ adresi: cihaz adı karşı tarafça bildirilir, adres ise bağlantıdan okunur. */
+    val address: String,
+    val decision: CompletableDeferred<Boolean> = CompletableDeferred(),
+) {
+    /** Kullanıcı "bu cihazı hatırla ve sonraki istekleri otomatik kabul et" kutusunu işaretlediyse `true`. */
+    var remember: Boolean = false
+}
+
+/** Yeniden bağlanma durumu: cihaz adı, kaçıncı deneme, toplam deneme. */
+class Reconnecting(val deviceName: String, val attempt: Int, val total: Int)
+
+/** Gelen isteğe verilen karar. */
+internal class UserDecision(val allowed: Boolean, val remember: Boolean, val reason: String? = null)
+
+/** Host'un gösterdiği PIN'in istemcide girilmesini bekleyen istek. [answer]: girilen PIN, vazgeçildiyse `null`. */
+class PinPrompt(
+    val host: DeviceInfo,
+    val mode: SessionMode,
+    val attemptsLeft: Int,
+    val verificationCode: String,
+    internal val answer: CompletableDeferred<String?> = CompletableDeferred(),
+)
