@@ -47,7 +47,8 @@ internal object TrustStore {
     /** Son kullanımı bundan eskiyse tek tek yazım yapmamak için güncelleme aralığı: 1 gün. */
     const val TOUCH_INTERVAL_MS = 24L * 60 * 60 * 1000
 
-    fun isFresh(client: TrustedClient, now: Long): Boolean = client.lastUsed <= 0 || now - client.lastUsed <= TRUST_TTL_MS
+    fun isFresh(client: TrustedClient, now: Long): Boolean =
+        AppSettings.trustNeverExpires.value || client.lastUsed <= 0 || now - client.lastUsed <= TRUST_TTL_MS
 
     /** Süresi dolanlar atılır; zamanı hiç yazılmamış (eski sürüm) kayıtlar bugünden başlatılır. */
     fun loadClients(): List<TrustedClient> {

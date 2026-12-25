@@ -5,38 +5,15 @@ import android.content.Intent
 import android.media.projection.MediaProjection
 import android.os.Build
 import androidx.compose.ui.graphics.ImageBitmap
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.percin.ultimatelink.protocol.Message
 import org.percin.ultimatelink.protocol.RtcAnswer
 import org.percin.ultimatelink.protocol.RtcIce
 import org.percin.ultimatelink.protocol.RtcOffer
-import org.webrtc.DataChannel
-import org.webrtc.DefaultVideoDecoderFactory
-import org.webrtc.DefaultVideoEncoderFactory
-import org.webrtc.EglBase
-import org.webrtc.IceCandidate
-import org.webrtc.MediaConstraints
-import org.webrtc.MediaStream
-import org.webrtc.PeerConnection
-import org.webrtc.PeerConnectionFactory
-import org.webrtc.RtpParameters
-import org.webrtc.RtpTransceiver
-import org.webrtc.SdpObserver
-import org.webrtc.ScreenCapturerAndroid
-import org.webrtc.SessionDescription
-import org.webrtc.SurfaceTextureHelper
-import org.webrtc.SurfaceViewRenderer
-import org.webrtc.VideoSink
-import org.webrtc.VideoTrack
+import org.webrtc.*
+import kotlin.time.Duration.Companion.milliseconds
 
 /** Android kabuğu (MainActivity) uygulama bağlamını buraya verir; WebRTC başlatmak için gerekir. */
 object AndroidPlatform {
@@ -201,11 +178,11 @@ private abstract class AndroidBasePeer(
         val summarizer = StatsSummarizer(hostSide)
         statsJob = statsScope.launch {
             while (isActive) {
-                delay(2_000)
+                delay(2_000.milliseconds)
                 runCatching {
                     pc.getStats { report ->
                         val entries = report.statsMap.values.map { stat ->
-                            stat.type to stat.members.entries.associate { it.key to (it.value as Any?) }
+                            stat.type to stat.members.entries.associate { it.key to it.value }
                         }
                         MediaDiagnostics.setStats(summarizer.summarize(entries))
                     }
@@ -328,6 +305,24 @@ private class AndroidViewerPeer(
             track.addSink(sizeSink)
             RemoteVideoHub.setTrack(track)
         }
+        if (track is org.webrtc.AudioTrack) {
+            remoteAudio = track
+            runCatching { track.setEnabled(audioEnabled) }
+            hasAudio.value = true
+        }
+    }
+
+    private var remoteAudio: org.webrtc.AudioTrack? = null
+
+    @Volatile
+    private var audioEnabled = true
+
+    override val hasAudio: StateFlow<Boolean>
+        field = MutableStateFlow(false)
+
+    override fun setAudioEnabled(enabled: Boolean) {
+        audioEnabled = enabled
+        runCatching { remoteAudio?.setEnabled(enabled) }
     }
 
     override fun close() {
@@ -374,7 +369,7 @@ private class AndroidHostPeer(
         val context = AndroidPlatform.appContext
         val service = Intent().setClassName(context.packageName, AndroidPlatform.SHARE_SERVICE_CLASS)
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(service) else context.startService(service)
-        withTimeout(5_000) { ready.await() }
+        withTimeout(5_000.milliseconds) { ready.await() }
         MediaDiagnostics.report("ön plan servisi hazır")
 
         val screenCapturer = ScreenCapturerAndroid(

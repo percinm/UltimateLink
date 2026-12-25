@@ -2,32 +2,10 @@ package org.percin.ultimatelink.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeContentPadding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -37,15 +15,9 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import org.percin.ultimatelink.AppController
-import org.percin.ultimatelink.WakeOnLanStatus
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
-import org.percin.ultimatelink.AppSettings
-import org.percin.ultimatelink.PlatformInfo
-import org.percin.ultimatelink.PlatformUi
-import org.percin.ultimatelink.ThemeMode
+import kotlinx.coroutines.withContext
+import org.percin.ultimatelink.*
 import org.percin.ultimatelink.net.DiscoveryStats
 
 /** Ana ekranın sağ üstündeki ayarlar çarkı (elle çizilir; ikon paketi gerekmez). */
@@ -120,6 +92,23 @@ fun SettingsScreen(controller: AppController, stats: DiscoveryStats, onBack: () 
         }
 
         item {
+            val fill by AppSettings.fillScreen.collectAsState()
+            SettingsSection("Uzak ekranı sığdırma") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !fill, onClick = { AppSettings.setFillScreen(false) }, label = { Text("Tam sığdır (siyah kenarlı)") })
+                    FilterChip(selected = fill, onClick = { AppSettings.setFillScreen(true) }, label = { Text("Ekranı doldur (kırpar)") })
+                }
+                Text(
+                    "Tam sığdır: görüntü hiç bozulmaz ve kırpılmaz, en-boy oranı farklıysa kenarlarda siyah boşluk kalır. " +
+                        "Ekranı doldur: kenar kalmaz ama uzak ekranın taşan kısımları görünmez.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+
+        item {
             val saved by AppSettings.deviceName.collectAsState()
             var draft by remember(saved) { mutableStateOf(saved) }
             SettingsSection("Cihaz adı") {
@@ -157,7 +146,62 @@ fun SettingsScreen(controller: AppController, stats: DiscoveryStats, onBack: () 
                     }
                     Switch(checked = keepAwake, onCheckedChange = { AppSettings.setKeepAwake(it) })
                 }
+                if (PlatformUi.backgroundHostSupported) {
+                    val backgroundHost by AppSettings.backgroundHost.collectAsState()
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Arka planda hazır bekle", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Uygulamayı kapatsan bile bu cihaz bulunur ve bağlantı kabul eder (sürekli bir bildirim gösterilir). " +
+                                    "Pil kullanımını biraz artırır. Tamamen durdurmak için bildirimden ya da buradan kapat.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = backgroundHost, onCheckedChange = { AppSettings.setBackgroundHost(it) })
+                    }
+                }
+                val autoReconnect by AppSettings.autoReconnect.collectAsState()
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Kopunca otomatik yeniden bağlan", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "Bağlantı beklenmedik şekilde kesilirse aynı cihaza, aynı modda sessizce yeniden bağlanılır. " +
+                                "Yalnızca daha önce güvenilen cihazlarda çalışır; Kes'e basarsanız denenmez.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = autoReconnect, onCheckedChange = { AppSettings.setAutoReconnect(it) })
+                }
             }
+        }
+
+        if (PlatformUi.supportsWindowFullscreen) {
+            item {
+                val compatible by AppSettings.compatibleCapture.collectAsState()
+                SettingsSection("Ekran yakalama (bu bilgisayar paylaşılırken)") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Uyumlu yakalama (JPEG)", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Karşıdan görünen ekranda üst menü çubuğu ya da alttaki Dock/görev çubuğu eksikse aç: " +
+                                    "bu yöntem sistem öğeleri dahil tüm ekranı alır. Daha yüksek gecikme ve daha düşük görüntü kalitesi demektir. " +
+                                    "Sonraki bağlantıda geçerli olur.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = compatible, onCheckedChange = { AppSettings.setCompatibleCapture(it) })
+                    }
+                }
+            }
+        }
+
+        if (PlatformUi.listAudioInputs != null) {
+            item { HostAudioCard() }
         }
 
         val hasPermissions = PlatformUi.openControlSettings != null || PlatformUi.openAccessibilitySettings != null
@@ -180,9 +224,11 @@ fun SettingsScreen(controller: AppController, stats: DiscoveryStats, onBack: () 
         item { TrustedClientsCard(controller) }
 
         item {
+            val serverEvents by org.percin.ultimatelink.net.ServerLog.events.collectAsState()
             SettingsSection("Tanılama") {
                 Text(
-                    stats.summary() + PlatformInfo.details.let { if (it.isEmpty()) "" else "\n$it" },
+                    stats.summary() + PlatformInfo.details.let { if (it.isEmpty()) "" else "\n$it" } +
+                        serverEvents.let { if (it.isEmpty()) "" else "\n\nBağlantı olayları (→ giden, diğerleri gelen):\n" + it.joinToString("\n") },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -226,5 +272,48 @@ private fun WakeOnLanCard() {
             Text(it.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         OutlinedButton(onClick = { round++ }, enabled = !checking) { Text("Yeniden kontrol et") }
+    }
+}
+
+/** Masaüstü host: bilgisayarın sesini göndermek için geri döngü giriş aygıtı seçimi. */
+@Composable
+private fun HostAudioCard() {
+    val selected by AppSettings.hostAudioDevice.collectAsState()
+    var devices by remember { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(Unit) {
+        devices = withContext(Dispatchers.IO) { runCatching { PlatformUi.listAudioInputs?.invoke().orEmpty() }.getOrDefault(emptyList()) }
+    }
+    SettingsSection("Bu bilgisayarın sesini gönder") {
+        Text(
+            "Bağlanan cihaz bu bilgisayarın sesini duyabilsin istiyorsan, sistem sesini yakalayan bir \"geri döngü\" giriş aygıtı seç: " +
+                "macOS'ta BlackHole (sesi Çoklu Çıkış Aygıtı ile hem hoparlöre hem BlackHole'a yönlendir), " +
+                "Windows'ta Stereo Mix ya da VB-Cable, Linux'ta \"Monitor of …\". MİKROFON SEÇME: sesin karşıya gider. " +
+                "Değişiklik uygulamayı yeniden başlatınca geçerli olur.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        val list = devices
+        if (list == null) {
+            Text("Aygıtlar listeleniyor…", style = MaterialTheme.typography.bodySmall)
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = selected.isBlank(),
+                    onClick = { AppSettings.setHostAudioDevice("") },
+                    label = { Text("Kapalı (ses gönderme)") },
+                )
+                list.forEach { name ->
+                    FilterChip(
+                        selected = selected == name,
+                        onClick = { AppSettings.setHostAudioDevice(name) },
+                        label = { Text(name) },
+                    )
+                }
+                if (selected.isNotBlank() && selected !in list) {
+                    Text("Seçili aygıt şu an bulunamıyor: $selected", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
     }
 }

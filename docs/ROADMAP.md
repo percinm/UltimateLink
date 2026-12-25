@@ -72,3 +72,10 @@ Roller oturum bazında belirlenir.
 - **Wake-on-LAN:** masaüstü cihazlar MAC adreslerini duyurur (`DeviceInfo.macs`); görülen cihazlar `KnownDevices` ile saklanır, kapalıyken listede "Çevrimdışı" + "Uyandır" (UDP 9/7 yayın, 3 deneme, ardından 3 yeniden tarama). Android/iOS MAC'i uygulamalara vermediği için uyandırılamaz, ama başkalarını uyandırabilir. Cihazda BIOS/OS'ta WoL açık olmalı (çoğunlukla yalnızca kablolu).
 - **Ayarlar > Uzaktan uyandırma:** masaüstünde Wake-on-LAN durumu işletim sisteminden okunup gösterilir (macOS `pmset` womp, Windows `Get-NetAdapterPowerManagement`, Linux `ethtool`); okunamazsa "bilinmiyor" ve nasıl açılacağı yazılır.
 
+
+## İyileştirme turu (auto-reconnect, arka plan, ses, bölme)
+- Otomatik yeniden bağlanma: istemci beklenmedik kopmada (Bye yok, kullanıcı "Kes" demedi, kayıtlı güven belirteci var) 1-2-3-5-8-10-15 sn aralıklarla dener; Ayarlar'dan kapatılabilir; ana ekranda "Vazgeç" bandı.
+- Android "Arka planda hazır bekle": `HostService` (connectedDevice ön plan servisi + multicast/wifi kilidi), `AppRuntime` denetleyiciyi arayüzden bağımsız yaşatır; arayüz yokken gelen istek bildirimle duyurulur.
+- Ses: izleyici (masaüstü/Android) WebRTC ses parçasını çalar, sağ üstteki hoparlör simgesi ile açılıp kapanır. Masaüstü host sesi, Ayarlar'da seçilen geri döngü aygıtından (BlackHole/Stereo Mix/Monitor) gönderir. Android host ses göndermez (MediaProjection playback capture + özel ses modülü gerekir). Görüntüsüz (INPUT_ONLY) modda ses yok.
+- AppController: StreamTuning, SessionModels, PinLockout ayrı dosyalara alındı. `-Xexpect-actual-classes`, deprecated simge yükleme ve Integer uyarıları temizlendi.
+- Masaüstü izleme: pencere tam ekranı (düğme + F11, Esc ile çıkış); gerçek fare düğmeleri (sol/sağ/orta, sürükleme) olduğu gibi iletilir; host tarafında tıklama öncesi/sonrası kısa bekleme (macOS çift tık).

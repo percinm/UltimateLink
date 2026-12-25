@@ -1,12 +1,6 @@
 package org.percin.ultimatelink
 
-import org.percin.ultimatelink.protocol.FullscreenKind
-import org.percin.ultimatelink.protocol.MediaKey
-import org.percin.ultimatelink.protocol.RemoteService
-import org.percin.ultimatelink.protocol.PointerAction
-import org.percin.ultimatelink.protocol.PointerButton
-import org.percin.ultimatelink.protocol.RemotePointerEvent
-import org.percin.ultimatelink.protocol.SpecialKey
+import org.percin.ultimatelink.protocol.*
 
 /** Uzaktan gelen girdiyi bu cihazda uygular. */
 interface InputInjector {

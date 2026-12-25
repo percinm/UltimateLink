@@ -2,25 +2,14 @@ package org.percin.ultimatelink
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
-import dev.onvoid.webrtc.CreateSessionDescriptionObserver
-import dev.onvoid.webrtc.PeerConnectionFactory
-import dev.onvoid.webrtc.PeerConnectionObserver
-import dev.onvoid.webrtc.RTCAnswerOptions
-import dev.onvoid.webrtc.RTCConfiguration
-import dev.onvoid.webrtc.RTCIceCandidate
-import dev.onvoid.webrtc.RTCOfferOptions
-import dev.onvoid.webrtc.RTCPeerConnection
-import dev.onvoid.webrtc.RTCPeerConnectionState
-import dev.onvoid.webrtc.RTCRtpTransceiver
-import dev.onvoid.webrtc.RTCSdpType
-import dev.onvoid.webrtc.RTCSessionDescription
-import dev.onvoid.webrtc.SetSessionDescriptionObserver
+import dev.onvoid.webrtc.*
 import dev.onvoid.webrtc.media.FourCC
 import dev.onvoid.webrtc.media.video.VideoBufferConverter
 import dev.onvoid.webrtc.media.video.VideoDesktopSource
 import dev.onvoid.webrtc.media.video.VideoTrack
 import dev.onvoid.webrtc.media.video.VideoTrackSink
 import dev.onvoid.webrtc.media.video.desktop.ScreenCapturer
+import kotlinx.coroutines.*
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
@@ -30,20 +19,17 @@ import org.percin.ultimatelink.protocol.RtcAnswer
 import org.percin.ultimatelink.protocol.RtcIce
 import org.percin.ultimatelink.protocol.RtcOffer
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 
 /**
  * webrtc-java (libwebrtc + JNI). Native kütüphane classpath'teki platform jar'ından yüklenir;
  * yüklenemezse WebRTC "desteklenmiyor" sayılır ve uygulama JPEG akışına döner.
  */
-private val factoryResult: Result<PeerConnectionFactory> by lazy { runCatching { PeerConnectionFactory() } }
+private val factoryResult: Result<PeerConnectionFactory> by lazy {
+    runCatching {
+        // Host için seçilmiş bir geri döngü ses aygıtı varsa, fabrika o aygıtı kaydedecek bir ses modülüyle kurulur.
+        HostAudio.createFactory() ?: PeerConnectionFactory()
+    }
+}
 
 private val factory: PeerConnectionFactory get() = factoryResult.getOrThrow()
 
@@ -123,9 +109,10 @@ private abstract class BasePeer(
         val result = runCatching {
             val method = pc.javaClass.getMethod(
                 "setBitrate",
-                java.lang.Integer::class.java,
-                java.lang.Integer::class.java,
-                java.lang.Integer::class.java,
+                // Boxed Integer (null kabul eden parametreler): primitif tür DEĞİL.
+                Int::class.javaObjectType,
+                Int::class.javaObjectType,
+                Int::class.javaObjectType,
             )
             method.invoke(
                 pc,
@@ -229,6 +216,7 @@ private fun fetchStats(pc: RTCPeerConnection, done: (List<Pair<String, Map<Strin
 private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Unit) : BasePeer(onSignal, onState, true) {
     private var videoSource: VideoDesktopSource? = null
     private var track: VideoTrack? = null
+    private var audioTrack: AutoCloseable? = null
 
     init {
         try {
@@ -255,7 +243,10 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
             val videoTrack = factory.createVideoTrack("screen", source)
             track = videoTrack
             pc.addTrack(videoTrack, listOf("ultimatelink"))
-            MediaDiagnostics.report("video parçası eklendi, teklif hazırlanıyor")
+            audioTrack = HostAudio.addTrack(factory, pc)
+            MediaDiagnostics.report(
+                if (audioTrack != null) "video + ses parçası eklendi, teklif hazırlanıyor" else "video parçası eklendi, teklif hazırlanıyor",
+            )
 
             pc.createOffer(
                 RTCOfferOptions(),
@@ -295,6 +286,7 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
         runCatching { videoSource?.stop() }
         runCatching { videoSource?.dispose() }
         runCatching { track?.dispose() }
+        runCatching { audioTrack?.close() }
     }
 
     private companion object {
@@ -308,6 +300,19 @@ private class ViewerPeer(
     private val onFrame: (ImageBitmap, String) -> Unit,
     onState: (MediaState) -> Unit,
 ) : BasePeer(onSignal, onState, false) {
+    private val audioFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
+    private var remoteAudio: dev.onvoid.webrtc.media.audio.AudioTrack? = null
+
+    @Volatile
+    private var audioEnabled = true
+
+    override val hasAudio: kotlinx.coroutines.flow.StateFlow<Boolean> get() = audioFlow
+
+    override fun setAudioEnabled(enabled: Boolean) {
+        audioEnabled = enabled
+        runCatching { remoteAudio?.isEnabled = enabled }
+    }
+
     private val converting = AtomicBoolean(false)
     private var framesInSecond = 0
     private var secondStart = System.nanoTime()
@@ -350,6 +355,11 @@ private class ViewerPeer(
         val received = transceiver.receiver.track
         MediaDiagnostics.report("parça alındı: ${received?.javaClass?.simpleName}")
         if (received is VideoTrack) received.addSink(sink)
+        if (received is dev.onvoid.webrtc.media.audio.AudioTrack) {
+            remoteAudio = received
+            runCatching { received.isEnabled = audioEnabled }
+            audioFlow.value = true
+        }
     }
 
     override fun handleSignal(message: Message) {

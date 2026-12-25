@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
         PlatformUi.openControlSettings = null
         PlatformUi.setLowLatencyNetwork = {}
         PlatformUi.setKeepAwake = {}
+        PlatformUi.setBackgroundHost = {}
         applyLowLatencyNetwork(false)
         AndroidPlatform.requestProjection = null
         runCatching { multicastLock?.takeIf { it.isHeld }?.release() }
@@ -111,10 +112,34 @@ class MainActivity : ComponentActivity() {
             }
         }
         PlatformUi.openControlSettings = { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        PlatformUi.backgroundHostSupported = true
+        PlatformUi.setBackgroundHost = { enabled -> runOnUiThread { applyBackgroundHost(enabled) } }
+        PlatformUi.notifyIncomingRequest = { name -> HostService.notifyIncoming(applicationContext, name) }
+        if (AppSettings.backgroundHost.value) applyBackgroundHost(true)
         setContent {
             App()
         }
     }
+
+    /** Ön plan servisini başlatır/durdurur; bildirim izni (Android 13+) gerekiyorsa önce ister. */
+    private fun applyBackgroundHost(enabled: Boolean) {
+        runCatching {
+            val intent = Intent(this, HostService::class.java)
+            if (enabled) {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notificationPermissionRequest.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+                startForegroundService(intent)
+            } else {
+                stopService(intent)
+            }
+        }
+    }
+
+    private val notificationPermissionRequest =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     /** Ekrandaki tanılama satırı için: sürüm, hedef SDK ve yerel ağ izninin gerçek durumu. */
     private fun describeEnvironment(): String {

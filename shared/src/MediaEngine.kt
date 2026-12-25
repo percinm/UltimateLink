@@ -2,14 +2,23 @@ package org.percin.ultimatelink
 
 import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.updateAndGet
 import org.percin.ultimatelink.protocol.Message
+
+private val NO_AUDIO: StateFlow<Boolean> = MutableStateFlow(false)
 
 enum class MediaState { CONNECTED, FAILED }
 
 /** Açık bir WebRTC eşi. Sinyalleşme mesajlarını ([RtcOffer], [RtcAnswer], [RtcIce]) [handleSignal] alır. */
 interface MediaPeer {
     fun handleSignal(message: Message)
+
+    /** İzleyici: karşıdan gelen ses parçasını açar (`true`) ya da kapatır. Ses desteklemeyen eşte etkisizdir. */
+    fun setAudioEnabled(enabled: Boolean) {}
+
+    /** İzleyici: karşıdan bir ses parçası geldi mi? */
+    val hasAudio: StateFlow<Boolean> get() = NO_AUDIO
 
     fun close()
 }

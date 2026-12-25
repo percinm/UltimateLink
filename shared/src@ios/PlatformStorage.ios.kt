@@ -38,6 +38,22 @@ import platform.Security.kSecMatchLimit
 import platform.Security.kSecMatchLimitOne
 import platform.Security.kSecReturnData
 import platform.Security.kSecValueData
+import kotlin.Boolean
+import kotlin.Long
+import kotlin.OptIn
+import kotlin.String
+import kotlin.also
+import kotlin.collections.isEmpty
+import kotlin.collections.plus
+import kotlin.let
+import kotlin.plus
+import kotlin.sequences.plus
+import kotlin.text.encodeToByteArray
+import kotlin.text.plus
+import kotlin.text.replace
+import kotlin.text.toLong
+import kotlin.toString
+import kotlin.toULong
 
 actual object PlatformStorage {
     private val defaults get() = NSUserDefaults.standardUserDefaults

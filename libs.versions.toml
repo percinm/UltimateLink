@@ -1,10 +1,10 @@
 [versions]
-logback = "1.6.8"
-androidx-activity = "1.13.0"
+logback = "1.6.10"
+androidx-activity = "1.13.1"
 androidx-lifecycle = "2.11.0"
 kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
-ktor = "3.6.2"
+ktor = "3.6.3"
 
 [libraries]
 ktor-network = { module = "io.ktor:ktor-network", version.ref = "ktor" }

@@ -1,13 +1,8 @@
 package org.percin.ultimatelink.net
 
-import io.ktor.network.selector.SelectorManager
-import io.ktor.network.sockets.InetSocketAddress
-import io.ktor.network.sockets.Socket
-import io.ktor.network.sockets.aSocket
-import io.ktor.network.sockets.openReadChannel
-import io.ktor.network.sockets.openWriteChannel
-import io.ktor.utils.io.readByteArray
-import io.ktor.utils.io.writeFully
+import io.ktor.network.selector.*
+import io.ktor.network.sockets.*
+import io.ktor.utils.io.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +38,14 @@ class ControlConnection(
     private val input = socket.openReadChannel()
     private val output = socket.openWriteChannel(autoFlush = false)
     private val writeLock = Mutex()
+
+    /** Bu bağlantıda şimdiye kadar yazılan bayt (tanılama: "gönderildi" denen paket gerçekten yazıldı mı). */
+    @kotlin.concurrent.Volatile
+    var sentBytes: Long = 0
+        private set
+
+    /** Bağlantının yerel ucu (hangi ağ arayüzünden geldiğini görmek için; tanılama). */
+    val localHost: String = (socket.localAddress as? InetSocketAddress)?.hostname ?: "bilinmiyor"
     private var crypto: ChannelCrypto? = null
 
     /** Kanal şifreliyse iki tarafta aynı olan doğrulama kodu ve bağlama değeri; değilse `null`. */
@@ -72,6 +75,7 @@ class ControlConnection(
             val packet = encode(message)
             output.writeFully(packet)
             output.flush()
+            sentBytes += packet.size
         }
     }
 
@@ -197,8 +201,12 @@ class ControlServer(
 ) {
     /** İptal edilene kadar çalışır. Port doluysa bind sırasında fırlatır. */
     suspend fun run(onConnection: suspend (ControlConnection) -> Unit) {
+        // Windows'ta SO_REUSEADDR, aynı portu İKİ uygulamanın birden dinlemesine izin verir (bağlantılar rastgele birine
+        // gider: eski/gizli bir kopya Hello'ya yanıt vermez ya da onay kutusunu görünmez pencerede açar). Orada kapalı
+        // tutulur; port doluysa "Sunucu başlatılamadı" hatası görünür. Diğer sistemlerde yeniden başlatmayı kolaylaştırır.
+        val windows = org.percin.ultimatelink.localDeviceDescriptor().platform == org.percin.ultimatelink.protocol.DevicePlatform.WINDOWS
         val server = aSocket(selector).tcp().bind(InetSocketAddress("0.0.0.0", port)) {
-            reuseAddress = true
+            reuseAddress = !windows
         }
         try {
             val active = MutableStateFlow<Map<String, Int>>(emptyMap())
@@ -208,9 +216,11 @@ class ControlServer(
                     val address = (socket.remoteAddress as? InetSocketAddress)?.hostname ?: ""
                     val snapshot = active.value
                     if (snapshot.values.sum() >= MAX_CONNECTIONS || (snapshot[address] ?: 0) >= MAX_PER_ADDRESS) {
+                        ServerLog.add("$address: bağlantı sınırı aşıldı, kapatıldı (aktif ${snapshot[address] ?: 0})")
                         runCatching { socket.close() }
                         continue
                     }
+                    ServerLog.add("$address: TCP bağlantısı kabul edildi (yerel uç ${(socket.localAddress as? InetSocketAddress)?.hostname ?: "?"})")
                     active.update { it + (address to ((it[address] ?: 0) + 1)) }
                     launch {
                         try {

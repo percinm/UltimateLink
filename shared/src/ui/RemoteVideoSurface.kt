@@ -8,4 +8,4 @@ import androidx.compose.ui.Modifier
  * platformlarda (masaüstü, iOS) boştur; görüntü onlarda `Image` ile çizilir.
  */
 @Composable
-expect fun RemoteVideoSurface(modifier: Modifier)
+expect fun RemoteVideoSurface(modifier: Modifier, fill: Boolean = false)

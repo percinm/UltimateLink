@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- "Arka planda hazır bekle": uygulama kapalıyken de bağlantı kabul eden ön plan servisi -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <!-- Oturum sürerken Wi-Fi güç tasarrufunu kapatan kilit (jitter'ı düşürür) -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -45,6 +47,11 @@
                     android:name="android.accessibilityservice"
                     android:resource="@xml/accessibility_service_config" />
         </service>
+
+        <service
+                android:name=".HostService"
+                android:exported="false"
+                android:foregroundServiceType="connectedDevice" />
 
         <service
                 android:name=".ScreenShareService"

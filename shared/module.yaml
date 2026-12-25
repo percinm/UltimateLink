@@ -41,6 +41,8 @@ settings:
   jvm:
     release: 21
   kotlin:
+    # expect/actual sınıfları (PlatformStorage) Beta uyarısı vermesin.
+    freeCompilerArgs: [ -Xexpect-actual-classes ]
     serialization:
       enabled: true
       version: 1.13.0

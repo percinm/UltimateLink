@@ -1,55 +1,19 @@
 package org.percin.ultimatelink.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeContentPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
-import org.percin.ultimatelink.protocol.FullscreenKind
-import org.percin.ultimatelink.protocol.RemoteService
-import kotlinx.coroutines.withTimeoutOrNull
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import org.percin.ultimatelink.ActiveSession
-import org.percin.ultimatelink.protocol.MediaKey
-import org.percin.ultimatelink.protocol.PointerAction
-import org.percin.ultimatelink.protocol.PointerButton
-import org.percin.ultimatelink.protocol.SpecialKey
+import org.percin.ultimatelink.protocol.*
 import kotlin.math.max
 import kotlin.math.min
 
@@ -198,12 +162,16 @@ fun TouchpadScreen(
         }
     }
 
+    // Tüm sayfa kaydırılabilir: yatay ya da küçük ekranda alttaki düğmelere ulaşılabilsin. Touchpad yüzeyi hareketleri
+    // tükettiği için üstünde sürüklemek sayfayı kaydırmaz.
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    val padHeight = (maxHeight - 320.dp).coerceAtLeast(220.dp)
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
             .safeContentPadding()
             .imePadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -270,7 +238,7 @@ fun TouchpadScreen(
 
         // Touchpad: ekranın tamamını dolduran tek büyük yüzey. Yönerge ilk dokunuşta kaybolur.
         Surface(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().height(padHeight),
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surfaceVariant,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -319,6 +287,7 @@ fun TouchpadScreen(
         if (keyboardOpen) {
             RemoteTextInput(onText = onText, onKey = onKey, modifier = Modifier.fillMaxWidth())
         }
+    }
     }
 }
 

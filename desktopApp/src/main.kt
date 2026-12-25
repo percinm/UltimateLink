@@ -1,25 +1,22 @@
 package org.percin.ultimatelink
 
-import androidx.compose.ui.graphics.painter.BitmapPainter
-import androidx.compose.ui.res.loadImageBitmap
-import androidx.compose.ui.res.useResource
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.window.Tray
-import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.application
-import androidx.compose.ui.window.isTraySupported
-import androidx.compose.ui.window.rememberTrayState
-import androidx.compose.ui.window.Notification
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.window.*
+import javax.imageio.ImageIO
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Sistem tepsisi simgesi: koyu zemin üzerinde açık halka. Dosya gerektirmez. */
 private object TrayIcon : Painter() {
@@ -42,20 +39,28 @@ fun main() = application {
     MacPermissions.install()
     KeepAwake.install()
     WakeOnLanCheck.install()
+    HostAudio.install()
 
     // Uygulama simgesi: pencere ve Dock/görev çubuğu. Dosya bulunamazsa varsayılan simge kalır.
     val appIcon = remember {
-        runCatching { BitmapPainter(useResource("icon.png", ::loadImageBitmap)) }.getOrNull()
+        runCatching {
+            val stream = Thread.currentThread().contextClassLoader.getResourceAsStream("icon.png") ?: error("icon.png yok")
+            val image = stream.use { ImageIO.read(it) }
+            BitmapPainter(image.toComposeImageBitmap())
+        }.getOrNull()
     }
     LaunchedEffect(Unit) {
+        // Dosya okuma ve AWT çağrıları engelleyicidir: arayüz/eşyordam iş parçacığını tutmasın.
+        withContext(Dispatchers.IO) {
         runCatching {
             if (java.awt.Taskbar.isTaskbarSupported()) {
                 val taskbar = java.awt.Taskbar.getTaskbar()
                 if (taskbar.isSupported(java.awt.Taskbar.Feature.ICON_IMAGE)) {
-                    val image = javax.imageio.ImageIO.read(Thread.currentThread().contextClassLoader.getResourceAsStream("icon.png"))
+                    val image = ImageIO.read(Thread.currentThread().contextClassLoader.getResourceAsStream("icon.png"))
                     taskbar.iconImage = image
                 }
             }
+        }
         }
     }
 
@@ -79,11 +84,38 @@ fun main() = application {
         )
     }
 
+    // Pencere tam ekranı: izleme ekranındaki düğme, F11 ya da işletim sisteminin kendi düğmesiyle değişir.
+    PlatformUi.supportsWindowFullscreen = true
+    val windowState = rememberWindowState()
+    LaunchedEffect(Unit) {
+        PlatformUi.windowFullscreen.collect { wanted ->
+            val target = if (wanted) WindowPlacement.Fullscreen else WindowPlacement.Floating
+            if (windowState.placement != target) windowState.placement = target
+        }
+    }
+    LaunchedEffect(Unit) {
+        snapshotFlow { windowState.placement }.collect { PlatformUi.windowFullscreen.value = it == WindowPlacement.Fullscreen }
+    }
+
     Window(
         visible = visible,
         onCloseRequest = { if (trayAvailable) visible = false else exitApplication() },
         title = "UltimateLink",
         icon = appIcon,
+        state = windowState,
+        onPreviewKeyEvent = { event ->
+            if (event.type != KeyEventType.KeyDown) {
+                false
+            } else if (event.key == Key.F11) {
+                PlatformUi.windowFullscreen.value = !PlatformUi.windowFullscreen.value
+                true
+            } else if (event.key == Key.Escape && PlatformUi.windowFullscreen.value) {
+                PlatformUi.windowFullscreen.value = false
+                true
+            } else {
+                false
+            }
+        },
     ) {
         App(
             onIncomingRequest = {

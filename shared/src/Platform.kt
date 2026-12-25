@@ -20,6 +20,12 @@ object PlatformInfo {
 
 /** Platform kabuğunun bağladığı arayüz kancaları. Bağlanmadıysa hiçbir şey yapmaz (masaüstü, iOS). */
 object PlatformUi {
+    /** Masaüstü: pencere tam ekran mı? Pencere kabuğu (main.kt) bu değeri izler; arayüz düğmesi ve F11 değiştirir. */
+    val windowFullscreen = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    /** Masaüstünde `true`: pencere tam ekranı ve gerçek fare düğmeleri desteklenir (izleme ekranında tam ekran düğmesi görünür). */
+    var supportsWindowFullscreen: Boolean = false
+
     /** Sistem çubuklarını (durum/gezinme) gizler ya da gösterir. Android'de MainActivity bağlar. */
     var setFullscreen: (Boolean) -> Unit = {}
 
@@ -52,6 +58,18 @@ object PlatformUi {
 
     /** Oturum sürerken ekranı/sistemi uyanık tutar (Android: ekranı açık tut bayrağı, masaüstü: uyku engeli). */
     var setKeepAwake: (Boolean) -> Unit = {}
+
+    /** Masaüstü: ses giriş aygıtlarının adları (geri döngü aygıtı seçmek için). Desteklemeyen platformda `null`. */
+    var listAudioInputs: (() -> List<String>)? = null
+
+    /** Arka planda çalışmayı destekleyen platformda (Android) `true`: Ayarlar'da seçenek gösterilir. */
+    var backgroundHostSupported: Boolean = false
+
+    /** Uygulama kapalıyken de bağlantı kabul etmek için ön plan servisini başlatır/durdurur (Android). */
+    var setBackgroundHost: (Boolean) -> Unit = {}
+
+    /** Arayüz görünmezken bir bağlantı isteği gelirse kullanıcıya bildirim gösterir (Android). */
+    var notifyIncomingRequest: ((String) -> Unit)? = null
 
     /** Bu cihazın Wake-on-LAN durumunu sorgular (yavaş olabilir: arka planda çağır). Desteklemeyen platformda `null`. */
     var checkWakeOnLan: (() -> WakeOnLanStatus)? = null

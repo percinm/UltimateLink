@@ -1,7 +1,7 @@
 package org.percin.ultimatelink
 
 import android.content.Context
-import java.util.UUID
+import java.util.*
 
 actual object PlatformStorage {
     private val preferences

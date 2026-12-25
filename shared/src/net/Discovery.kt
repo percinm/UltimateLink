@@ -1,30 +1,23 @@
 package org.percin.ultimatelink.net
 
-import io.ktor.network.selector.SelectorManager
-import io.ktor.network.sockets.BoundDatagramSocket
-import io.ktor.network.sockets.Datagram
-import io.ktor.network.sockets.InetSocketAddress
-import io.ktor.network.sockets.aSocket
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
+import io.ktor.network.selector.*
+import io.ktor.network.sockets.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
 import org.percin.ultimatelink.LocalNetwork
 import org.percin.ultimatelink.localNetworks
 import org.percin.ultimatelink.protocol.DeviceInfo
-import org.percin.ultimatelink.protocol.sanitizedOrNull
 import org.percin.ultimatelink.protocol.Hello
 import org.percin.ultimatelink.protocol.ProtocolJson
+import org.percin.ultimatelink.protocol.sanitizedOrNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -49,6 +42,8 @@ data class DiscoveryStats(
     val scanned: Int = 0,
     val scanFound: Int = 0,
     val lastError: String? = null,
+    /** TCP taramasında bağlanılıp da cihaz olarak kabul edilemeyen son adres ve nedeni (örn. "bağlandı ama Hello gelmedi"). */
+    val probeIssue: String? = null,
 ) {
     fun summary(): String = buildString {
         append("Ağlar: ").append(if (networks.isEmpty()) "bulunamadı" else networks.joinToString())
@@ -56,6 +51,7 @@ data class DiscoveryStats(
         append(" • alınan: ").append(received)
         append(" • kendi paketimiz: ").append(ownPackets)
         append("\nTCP tarama: ").append(scanned).append(" adres, ").append(scanFound).append(" cihaz")
+        if (probeIssue != null) append("\nTarama sorunu: ").append(probeIssue)
         if (lastError != null) append("\nSon hata: ").append(lastError)
     }
 }
@@ -182,8 +178,15 @@ class UdpDiscovery(
         while (true) {
             try {
                 val datagram = socket.receive()
-                if (!collecting.value) continue
-                val text = datagram.packet.readByteArray().decodeToString()
+                val raw = datagram.packet.readByteArray().decodeToString()
+                val isReply = raw.startsWith(REPLY_PREFIX)
+                val text = if (isReply) raw.removePrefix(REPLY_PREFIX) else raw
+                if (!collecting.value) {
+                    // Tur yapmayan cihaz da duyuruya yanıt verir: yenileyen cihaz, karşı taraf aynı anda yenilemese de onu görür.
+                    // Yanıtlara tekrar yanıt verilmez (sonsuz döngü olmasın) ve gönderen başına yanıtlar sınırlanır.
+                    if (!isReply) replyTo(socket, datagram.address, text)
+                    continue
+                }
                 val info = runCatching { ProtocolJson.decodeFromString(DeviceInfo.serializer(), text) }
                     .getOrNull()?.sanitizedOrNull() ?: continue
                 if (info.id == self.id) {
@@ -199,6 +202,29 @@ class UdpDiscovery(
                 setError("UDP alma: ${e.message ?: e::class.simpleName}")
                 delay(500.milliseconds)
             }
+        }
+    }
+
+    private val lastReplyAt = HashMap<String, TimeMark>()
+
+    private suspend fun replyTo(socket: BoundDatagramSocket, address: io.ktor.network.sockets.SocketAddress, text: String) {
+        try {
+            val info = runCatching { ProtocolJson.decodeFromString(DeviceInfo.serializer(), text) }
+                .getOrNull()?.sanitizedOrNull() ?: return
+            if (info.id == self.id) return
+            val key = (address as? InetSocketAddress)?.hostname ?: return
+            val last = lastReplyAt[key]
+            if (last != null && last.elapsedNow() < 3.seconds) return
+            if (lastReplyAt.size > 256) lastReplyAt.clear()
+            lastReplyAt[key] = TimeSource.Monotonic.markNow()
+            val payload = (REPLY_PREFIX + ProtocolJson.encodeToString(DeviceInfo.serializer(), self)).encodeToByteArray()
+            val buffer = Buffer()
+            buffer.write(payload)
+            socket.send(Datagram(buffer, address))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // Yanıt gönderilemezse sessizce geç.
         }
     }
 
@@ -226,8 +252,19 @@ class UdpDiscovery(
             val c = ControlClient.open(selector, host, self.controlPort, timeout = 600.milliseconds)
             connection = c
             c.send(Hello(self))
-            val hello = withTimeoutOrNull(1500.milliseconds) { c.receive() } as? Hello ?: return
-            val device = hello.device.sanitizedOrNull() ?: return
+            val reply = withTimeoutOrNull(3.seconds) { c.receive() }
+            val hello = reply as? Hello ?: run {
+                val why = when {
+                    reply == null -> "bağlandı ama 3 sn içinde Hello gelmedi"
+                    else -> "bağlandı ama beklenmeyen yanıt geldi"
+                }
+                _stats.update { it.copy(probeIssue = "$host: $why") }
+                return
+            }
+            val device = hello.device.sanitizedOrNull() ?: run {
+                _stats.update { it.copy(probeIssue = "$host: geçersiz cihaz bilgisi") }
+                return
+            }
             if (device.id == self.id) return
             _stats.update { it.copy(scanFound = it.scanFound + 1) }
             upsert(DiscoveredDevice(device, host, TimeSource.Monotonic.markNow(), viaScan = true))
@@ -253,6 +290,7 @@ class UdpDiscovery(
     }
 
     private companion object {
+        const val REPLY_PREFIX = "R:"
         const val SCAN_PARALLELISM = 48
         const val MAX_SCAN_HOSTS = 1024
         const val MAX_DEVICES = 256

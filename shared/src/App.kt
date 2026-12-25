@@ -2,12 +2,7 @@ package org.percin.ultimatelink
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import org.jetbrains.compose.reload.DevelopmentEntryPoint
@@ -25,10 +20,9 @@ fun App(onIncomingRequest: () -> Unit = {}) {
         ThemeMode.DARK -> true
     }
     UltimateLinkTheme(dark = dark) {
-        val controller = remember { AppController() }
+        val controller = remember { AppRuntime.acquire() }
         DisposableEffect(controller) {
-            controller.start()
-            onDispose { controller.stop() }
+            onDispose { AppRuntime.release() }
         }
         // Pencere sistem tepsisine gizliyken gelen istek/PIN penceresi görünsün diye ana pencere haberdar edilir.
         val incoming by controller.incoming.collectAsState()

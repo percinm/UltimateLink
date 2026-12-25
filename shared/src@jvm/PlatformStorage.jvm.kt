@@ -5,8 +5,7 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
-import java.util.Properties
-import java.util.UUID
+import java.util.*
 
 actual object PlatformStorage {
     private val file = File(System.getProperty("user.home"), ".ultimatelink/settings.properties")

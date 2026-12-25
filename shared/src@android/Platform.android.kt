@@ -4,7 +4,7 @@ import android.os.Build
 import org.percin.ultimatelink.protocol.DevicePlatform
 import java.net.Inet4Address
 import java.net.NetworkInterface
-import java.util.Collections
+import java.util.*
 
 actual fun localDeviceDescriptor(): LocalDeviceDescriptor {
     val maker = Build.MANUFACTURER.orEmpty()

@@ -2,7 +2,7 @@ package org.percin.ultimatelink
 
 import java.net.Inet4Address
 import java.net.NetworkInterface
-import java.util.Collections
+import java.util.*
 import java.util.concurrent.TimeUnit
 
 /**

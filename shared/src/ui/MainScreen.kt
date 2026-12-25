@@ -1,97 +1,51 @@
 package org.percin.ultimatelink.ui
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeContentPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
+import androidx.compose.ui.input.pointer.positionChange
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
-import kotlin.math.sin
-import kotlin.math.cos
-import kotlin.math.PI
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.draw.rotate
-import androidx.compose.material3.IconButton
-import androidx.compose.foundation.Canvas
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.BorderStroke
-import org.percin.ultimatelink.ActiveSession
-import org.percin.ultimatelink.AppController
-import org.percin.ultimatelink.KnownDevice
-import org.percin.ultimatelink.PlatformInfo
-import org.percin.ultimatelink.PlatformUi
-import org.percin.ultimatelink.SessionRole
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.percin.ultimatelink.*
 import org.percin.ultimatelink.net.DiscoveredDevice
-import org.percin.ultimatelink.protocol.DEFAULT_PORT
-import org.percin.ultimatelink.protocol.PointerAction
-import org.percin.ultimatelink.protocol.PointerButton
-import org.percin.ultimatelink.protocol.RemotePointerEvent
-import org.percin.ultimatelink.protocol.SessionMode
-import org.percin.ultimatelink.protocol.SpecialKey
+import org.percin.ultimatelink.protocol.*
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.sin
 
 @Composable
 fun MainScreen(controller: AppController) {
@@ -103,10 +57,13 @@ fun MainScreen(controller: AppController) {
     var manualHost by remember { mutableStateOf("") }
     val frame by controller.frame.collectAsState()
     val streamInfo by controller.streamInfo.collectAsState()
+    val audioAvailable by controller.audioAvailable.collectAsState()
+    val audioMuted by controller.audioMuted.collectAsState()
     val videoSize by controller.videoSize.collectAsState()
     val hostNotice by controller.hostNotice.collectAsState()
     val refreshing by controller.refreshingDevices.collectAsState()
     val offline by controller.offlineDevices.collectAsState()
+    val reconnecting by controller.reconnecting.collectAsState()
     val busy = session != null
 
     // İzleyici rolündeyken tüm ekran uzak görüntüye ayrılır.
@@ -138,6 +95,9 @@ fun MainScreen(controller: AppController) {
             onText = controller::sendText,
             onKey = controller::sendKey,
             onDisconnect = controller::disconnect,
+            audioAvailable = audioAvailable,
+            audioMuted = audioMuted,
+            onToggleAudio = { controller.setAudioMuted(!audioMuted) },
         )
         return
     }
@@ -174,6 +134,25 @@ fun MainScreen(controller: AppController) {
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     )
+                }
+            }
+        }
+
+        reconnecting?.let { r ->
+            item {
+                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "${r.deviceName} cihazına yeniden bağlanılıyor (${r.attempt}/${r.total})…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = controller::cancelReconnect) { Text("Vazgeç") }
+                    }
                 }
             }
         }
@@ -253,7 +232,7 @@ fun MainScreen(controller: AppController) {
             onDismissRequest = { controller.answer(request, false) },
             title = { Text("Bağlantı isteği") },
             text = {
-                Column {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text("${request.peer.name} (${request.peer.platform.label}) $what istiyor.")
                     Text(
                         "Adres: ${request.address}. Cihaz adını karşı taraf kendisi bildirir; adres bağlantıdan okunur, tanımıyorsan reddet.",
@@ -289,7 +268,7 @@ fun MainScreen(controller: AppController) {
             onDismissRequest = { controller.submitPin(p, null) },
             title = { Text("PIN gerekli") },
             text = {
-                Column {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text("${p.host.name} ekranında görünen 6 haneli PIN'i girin.")
                     if (p.attemptsLeft < 3) {
                         Text(
@@ -303,7 +282,7 @@ fun MainScreen(controller: AppController) {
                         onValueChange = { v -> pin = v.filter { it.isDigit() }.take(6) },
                         singleLine = true,
                         textStyle = PinDigitStyle.copy(textAlign = TextAlign.Center, letterSpacing = 8.sp),
-                        placeholder = { Text("000000", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
+                        placeholder = { Text("______", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
@@ -428,6 +407,8 @@ private fun PinDigits(pin: String) {
     }
 }
 
+private const val DOUBLE_TAP_MS = 300L
+
 @Composable
 private fun ViewerScreen(
     session: ActiveSession,
@@ -438,8 +419,12 @@ private fun ViewerScreen(
     onText: (String) -> Unit,
     onKey: (SpecialKey) -> Unit,
     onDisconnect: () -> Unit,
+    audioAvailable: Boolean,
+    audioMuted: Boolean,
+    onToggleAudio: () -> Unit,
 ) {
     val control = session.mode == SessionMode.CONTROL
+    val fillScreen by AppSettings.fillScreen.collectAsState()
     val latestFrame by rememberUpdatedState(frame)
     val latestVideoSize by rememberUpdatedState(videoSize)
     val latestOnPointer by rememberUpdatedState(onPointer)
@@ -453,14 +438,16 @@ private fun ViewerScreen(
         val sourceWidth = native?.width ?: latestFrame?.width ?: return null
         val sourceHeight = native?.height ?: latestFrame?.height ?: return null
         if (boxSize.width == 0 || boxSize.height == 0 || sourceWidth == 0 || sourceHeight == 0) return null
-        val scale = min(boxSize.width.toFloat() / sourceWidth, boxSize.height.toFloat() / sourceHeight)
+        val widthScale = boxSize.width.toFloat() / sourceWidth
+        val heightScale = boxSize.height.toFloat() / sourceHeight
+        val scale = if (fillScreen) maxOf(widthScale, heightScale) else min(widthScale, heightScale)
         val drawnWidth = sourceWidth * scale
         val drawnHeight = sourceHeight * scale
         val left = (boxSize.width - drawnWidth) / 2f
         val top = (boxSize.height - drawnHeight) / 2f
         val nx = (position.x - left) / drawnWidth
         val ny = (position.y - top) / drawnHeight
-        if (nx < 0f || nx > 1f || ny < 0f || ny > 1f) return null
+        if (nx !in 0f..1f || ny < 0f || ny > 1f) return null
         return Offset(nx, ny)
     }
 
@@ -476,34 +463,96 @@ private fun ViewerScreen(
 
     // Dokunma: tık • çift dokunma: çift tık • uzun basma: sağ tık • sürükleme: basılı tutarak taşı.
     // Masaüstünde fare hareketi ve tekerlek de iletilir.
+    // Masaüstünde gerçek fare: sol/sağ/orta düğmeler ve sürükleme olduğu gibi iletilir (dokunma hareketleri yalnızca dokunmatik cihazlar için).
+    val desktopMouse = PlatformUi.supportsWindowFullscreen
     val gestures = if (control) {
         Modifier
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { position -> normalize(position)?.let { click(it, PointerButton.LEFT) } },
-                    onDoubleTap = { position ->
-                        normalize(position)?.let {
-                            click(it, PointerButton.LEFT)
-                            click(it, PointerButton.LEFT)
+            .then(if (desktopMouse) Modifier else Modifier.pointerInput(Unit) {
+                // Dokunmatik: tıklama konumu PARMAĞIN İLK DEĞDİĞİ nokta olur. (detectTapGestures/detectDragGestures
+                // bırakılan ya da kayma eşiği aşılan konumu verir; telefonda bu, tıklamayı birkaç piksel kaydırırdı.)
+                var lastTapAt = Long.MIN_VALUE / 2
+                var lastTapStart = Offset.Zero
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val start = down.position
+                    val slop = viewConfiguration.touchSlop
+                    val longPress = viewConfiguration.longPressTimeoutMillis
+                    var dragging = false
+                    var longPressed = false
+                    var lastPos = start
+                    var currentEventTime = down.uptimeMillis
+                    while (true) {
+                        val waiting = !dragging && !longPressed
+                        val event = if (waiting) {
+                            val left = (longPress - (currentEventTime - down.uptimeMillis)).coerceAtLeast(1L)
+                            withTimeoutOrNull(left) { awaitPointerEvent() }
+                        } else {
+                            awaitPointerEvent()
                         }
-                    },
-                    onLongPress = { position -> normalize(position)?.let { click(it, PointerButton.RIGHT) } },
-                )
-            }
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragStart = { position -> normalize(position)?.let { send(PointerAction.DOWN, it) } },
-                    onDrag = { change, _ -> normalize(change.position)?.let { send(PointerAction.MOVE, it) } },
-                    onDragEnd = { send(PointerAction.UP, lastPosition) },
-                    onDragCancel = { send(PointerAction.UP, lastPosition) },
-                )
-            }
+                        if (event == null) {
+                            longPressed = true
+                            normalize(start)?.let { click(it, PointerButton.RIGHT) }
+                            continue
+                        }
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        lastPos = change.position
+                        currentEventTime = change.uptimeMillis
+                        if (waiting && (lastPos - start).getDistance() > slop) {
+                            dragging = true
+                            normalize(start)?.let { send(PointerAction.DOWN, it) }
+                        }
+                        if (dragging) {
+                            normalize(lastPos)?.let { send(PointerAction.MOVE, it) }
+                            change.consume()
+                        }
+                        if (change.changedToUp()) {
+                            if (dragging) {
+                                send(PointerAction.UP, normalize(lastPos) ?: lastPosition)
+                            } else if (!longPressed) {
+                                val now = change.uptimeMillis
+                                // İkinci dokunuş ilkine yakın ve çabuksa aynı noktaya tıkla: çift tık doğru algılanır.
+                                val second = now - lastTapAt <= DOUBLE_TAP_MS && (start - lastTapStart).getDistance() <= slop * 4
+                                val target = if (second) lastTapStart else start
+                                normalize(target)?.let { click(it, PointerButton.LEFT) }
+                                if (second) {
+                                    lastTapAt = Long.MIN_VALUE / 2
+                                } else {
+                                    lastTapAt = now
+                                    lastTapStart = start
+                                }
+                            }
+                            break
+                        }
+                    }
+                }
+            })
             .pointerInput(Unit) {
                 var lastMoveAt = 0L
+                val mouseDown = BooleanArray(3)
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull() ?: continue
+                        if (desktopMouse && (event.type == PointerEventType.Press || event.type == PointerEventType.Release)) {
+                            // Hangi düğmelerin basılı olduğu değişti: yeni basılanlar DOWN, bırakılanlar UP olarak gider.
+                            val now = listOf(
+                                event.buttons.isPrimaryPressed,
+                                event.buttons.isSecondaryPressed,
+                                event.buttons.isTertiaryPressed,
+                            )
+                            val kinds = listOf(PointerButton.LEFT, PointerButton.RIGHT, PointerButton.MIDDLE)
+                            val at = normalize(change.position)
+                            for (i in 0..2) {
+                                if (now[i] == mouseDown[i]) continue
+                                mouseDown[i] = now[i]
+                                if (now[i]) {
+                                    if (at != null) send(PointerAction.DOWN, at, kinds[i])
+                                } else {
+                                    send(PointerAction.UP, at ?: lastPosition, kinds[i])
+                                }
+                            }
+                            continue
+                        }
                         when (event.type) {
                             PointerEventType.Scroll -> normalize(change.position)?.let {
                                 send(PointerAction.SCROLL, it, scrollY = change.scrollDelta.y)
@@ -529,7 +578,14 @@ private fun ViewerScreen(
     var toolbarOpen by remember { mutableStateOf(true) }
     var keyboardOpen by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    // Uzak görüntü, sistem çubukları ve kamera çentiği (cutout) dışındaki güvenli alana yerleşir: çentik görüntünün
+    // üstünü örtmesin. Dokunma koordinatları da aynı kutudan hesaplandığı için tıklamalar görüntüyle hizalı kalır.
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
+    ) {
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -538,13 +594,22 @@ private fun ViewerScreen(
             contentAlignment = Alignment.Center,
         ) {
             if (videoSize != null) {
-                RemoteVideoSurface(Modifier.fillMaxSize())
+                // SurfaceViewRenderer, kendi boyutu görüntünün en-boy oranına uymazsa görüntüyü KIRPARAK doldurur (üst/alt ya da
+                // yanlar kaybolur). "Tam sığdır" için yüzeyi görüntünün oranında, kutunun içinde ortalı boyutlandırıyoruz.
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val surfaceModifier = if (fillScreen || boxSize.width == 0 || boxSize.height == 0) {
+                    Modifier.fillMaxSize()
+                } else {
+                    val fit = min(boxSize.width.toFloat() / videoSize.width, boxSize.height.toFloat() / videoSize.height)
+                    with(density) { Modifier.size((videoSize.width * fit).toDp(), (videoSize.height * fit).toDp()) }
+                }
+                RemoteVideoSurface(surfaceModifier, fill = fillScreen)
             } else if (frame != null) {
                 Image(
                     bitmap = frame,
                     contentDescription = "Uzak ekran",
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit,
+                    contentScale = if (fillScreen) ContentScale.Crop else ContentScale.Fit,
                 )
             } else {
                 Text("Ekran bekleniyor…", style = MaterialTheme.typography.bodyMedium, color = Color.White)
@@ -578,6 +643,14 @@ private fun ViewerScreen(
                             onClick = onDisconnect,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         ) { Text("Kes") }
+                    }
+                    SpeakerButton(muted = audioMuted, available = audioAvailable, onClick = onToggleAudio)
+                    if (PlatformUi.supportsWindowFullscreen) {
+                        val windowFullscreen by PlatformUi.windowFullscreen.collectAsState()
+                        TextButton(
+                            onClick = { PlatformUi.windowFullscreen.value = !windowFullscreen },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) { Text(if (windowFullscreen) "Pencere (F11)" else "Tam ekran (F11)") }
                     }
                     TextButton(
                         onClick = { toolbarOpen = !toolbarOpen },
@@ -710,6 +783,60 @@ private fun RefreshButton(refreshing: Boolean, onClick: () -> Unit) {
                 close()
             }
             drawPath(path, color)
+        }
+    }
+}
+
+/** Sağ üstteki hoparlör simgesi: ses açık / kapalı. Karşıdan ses gelmiyorsa soluk görünür (yine de tercih kaydedilir). */
+@Composable
+private fun SpeakerButton(muted: Boolean, available: Boolean, onClick: () -> Unit) {
+    val base = MaterialTheme.colorScheme.onSurface
+    val color = if (available) base else base.copy(alpha = 0.4f)
+    val label = when {
+        muted -> "Sesi aç"
+        else -> "Sesi kapat"
+    }
+    IconButton(onClick = onClick, modifier = Modifier.size(36.dp).semantics { contentDescription = label }) {
+        Canvas(modifier = Modifier.size(22.dp)) {
+            val w = size.width
+            val h = size.height
+            val stroke = 1.8.dp.toPx()
+            // Hoparlör gövdesi
+            val body = Path().apply {
+                moveTo(w * 0.08f, h * 0.38f)
+                lineTo(w * 0.28f, h * 0.38f)
+                lineTo(w * 0.50f, h * 0.18f)
+                lineTo(w * 0.50f, h * 0.82f)
+                lineTo(w * 0.28f, h * 0.62f)
+                lineTo(w * 0.08f, h * 0.62f)
+                close()
+            }
+            drawPath(body, color)
+            if (muted) {
+                // Çarpı
+                drawLine(color, Offset(w * 0.64f, h * 0.36f), Offset(w * 0.92f, h * 0.64f), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(w * 0.92f, h * 0.36f), Offset(w * 0.64f, h * 0.64f), strokeWidth = stroke, cap = StrokeCap.Round)
+            } else {
+                // Ses dalgaları
+                drawArc(
+                    color = color,
+                    startAngle = -45f,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.36f, h * 0.30f),
+                    size = Size(w * 0.36f, h * 0.40f),
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+                drawArc(
+                    color = color,
+                    startAngle = -50f,
+                    sweepAngle = 100f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.28f, h * 0.14f),
+                    size = Size(w * 0.60f, h * 0.72f),
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+            }
         }
     }
 }

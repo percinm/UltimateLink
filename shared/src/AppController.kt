@@ -2,146 +2,30 @@ package org.percin.ultimatelink
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
-import io.ktor.network.selector.SelectorManager
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.coroutineScope
+import io.ktor.network.selector.*
+import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import org.percin.ultimatelink.net.WakeOnLan
-import org.percin.ultimatelink.net.ChannelCrypto
-import org.percin.ultimatelink.net.ControlClient
-import org.percin.ultimatelink.net.ControlConnection
-import org.percin.ultimatelink.net.ControlServer
-import org.percin.ultimatelink.net.DiscoveredDevice
-import org.percin.ultimatelink.net.DiscoveryStats
-import org.percin.ultimatelink.net.UdpDiscovery
-import org.percin.ultimatelink.protocol.Bye
-import org.percin.ultimatelink.protocol.DEFAULT_PORT
-import org.percin.ultimatelink.protocol.DeviceInfo
-import org.percin.ultimatelink.protocol.Frame
-import org.percin.ultimatelink.protocol.FrameAck
-import org.percin.ultimatelink.protocol.Hello
-import org.percin.ultimatelink.protocol.Message
-import org.percin.ultimatelink.protocol.PROTOCOL_VERSION
-import org.percin.ultimatelink.protocol.Ping
-import org.percin.ultimatelink.protocol.Pong
-import org.percin.ultimatelink.protocol.RemoteKeyEvent
-import org.percin.ultimatelink.protocol.RemotePointerEvent
-import org.percin.ultimatelink.protocol.RemoteTextEvent
-import org.percin.ultimatelink.protocol.RtcAnswer
-import org.percin.ultimatelink.protocol.RtcFailed
-import org.percin.ultimatelink.protocol.RtcIce
-import org.percin.ultimatelink.protocol.RtcOffer
-import org.percin.ultimatelink.protocol.HostNotice
-import org.percin.ultimatelink.protocol.MediaKey
-import org.percin.ultimatelink.protocol.PinAnswer
-import org.percin.ultimatelink.protocol.PinRequired
-import org.percin.ultimatelink.protocol.PointerAction
-import org.percin.ultimatelink.protocol.PointerButton
-import org.percin.ultimatelink.protocol.RemoteButtonEvent
-import org.percin.ultimatelink.protocol.FullscreenKind
-import org.percin.ultimatelink.protocol.RemoteFullscreenEvent
-import org.percin.ultimatelink.protocol.RemoteMediaEvent
-import org.percin.ultimatelink.protocol.RemoteOpenServiceEvent
-import org.percin.ultimatelink.protocol.RemoteService
-import org.percin.ultimatelink.protocol.RemoteMoveEvent
-import org.percin.ultimatelink.protocol.RemoteScrollEvent
-import org.percin.ultimatelink.protocol.SessionMode
-import org.percin.ultimatelink.protocol.sanitizedOrNull
-import org.percin.ultimatelink.protocol.SessionRequest
-import org.percin.ultimatelink.protocol.SessionResponse
-import org.percin.ultimatelink.protocol.SpecialKey
-import kotlin.random.Random
+import kotlinx.coroutines.flow.*
+import org.percin.ultimatelink.net.*
+import org.percin.ultimatelink.protocol.*
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
-/** Hedef kare aralığı: ~30 kare/sn (üst sınır; ağ yavaşsa ack penceresi hızı kendiliğinden düşürür). */
-private val FRAME_INTERVAL = 33.milliseconds
+/** Canlılık denetimi: istemci Ping aralığı ile iki tarafın sessizlik zaman aşımları (ms). */
+private const val HEARTBEAT_INTERVAL_MS = 3_000L
+private const val VIEWER_SILENCE_TIMEOUT_MS = 12_000L
+private const val HOST_SILENCE_TIMEOUT_MS = 15_000L
 
-/** Ack beklemeden uçuşta tutulabilecek en fazla kare. */
-private const val MAX_IN_FLIGHT = 2
+/** Bağlantı kopunca yeniden bağlanma denemeleri arasındaki bekleme süreleri (sn). */
+private val RECONNECT_DELAYS_SECONDS = listOf(1, 2, 3, 5, 8, 10, 15)
 
-/** Kalite seviyeleri (genişlik, JPEG kalitesi). Ağ hızına göre bir basamak inip çıkılır. */
-private class QualityLevel(val maxWidth: Int, val quality: Float)
+private enum class ViewerEnd { NOT_CONNECTED, ENDED, LOST }
 
-private val QUALITY_LEVELS = listOf(
-    QualityLevel(960, 0.55f),
-    QualityLevel(1280, 0.70f),
-    QualityLevel(1600, 0.80f),
-    QualityLevel(1920, 0.85f),
-)
-private const val START_LEVEL = 2
-
-/** Ack gidiş-dönüşü bundan uzunsa kalite düşer, art arda [FAST_ACKS_TO_RAISE] kez bundan kısaysa artar. */
-// Ölçülen süre kareyi gönderme süresini de içerir (büyük karede yüzlerce ms normaldir): eşikler cömert tutulur.
-private val SLOW_RTT = 700.milliseconds
-private val FAST_RTT = 300.milliseconds
-private const val FAST_ACKS_TO_RAISE = 6
-
-/** Ekran bu süre değişmeden kalırsa bir kez yüksek kaliteli kare gönderilir. */
-private val STATIC_REFINE_AFTER = 500.milliseconds
-private val REFINE_LEVEL = QualityLevel(1920, 0.92f)
-
-/** Bu cihazın oturumdaki rolü. HOST: ekranı paylaşan/kontrol edilen. VIEWER: izleyen/kontrol eden. */
-enum class SessionRole { HOST, VIEWER }
-
-class ActiveSession(
-    val peer: DeviceInfo,
-    val mode: SessionMode,
-    val role: SessionRole,
-    val connection: ControlConnection,
-)
-
-/** Karşı cihazdan gelen, kullanıcı onayı bekleyen oturum isteği. */
-class IncomingRequest(
-    val peer: DeviceInfo,
-    val mode: SessionMode,
-    /** İki ekranda da görünen 6 haneli kod; farklıysa aradaki biri vardır, reddedilmelidir. */
-    val verificationCode: String,
-    /** Host ekranında gösterilen, istemcinin girmesi gereken 6 haneli PIN. */
-    val pin: String,
-    /** İsteğin geldiği ağ adresi: cihaz adı karşı tarafça bildirilir, adres ise bağlantıdan okunur. */
-    val address: String,
-    val decision: CompletableDeferred<Boolean> = CompletableDeferred(),
-) {
-    /** Kullanıcı "bu cihazı hatırla ve sonraki istekleri otomatik kabul et" kutusunu işaretlediyse `true`. */
-    var remember: Boolean = false
-}
+private class ViewerOutcome(val end: ViewerEnd, val peer: DeviceInfo?)
 
 /** Bir istekte PIN için tanınan deneme sayısı. */
 private const val MAX_PIN_ATTEMPTS = 3
-
-/** Gelen isteğe verilen karar. */
-internal class UserDecision(val allowed: Boolean, val remember: Boolean, val reason: String? = null)
-
-/** Host'un gösterdiği PIN'in istemcide girilmesini bekleyen istek. [answer]: girilen PIN, vazgeçildiyse `null`. */
-class PinPrompt(
-    val host: DeviceInfo,
-    val mode: SessionMode,
-    val attemptsLeft: Int,
-    val verificationCode: String,
-    internal val answer: CompletableDeferred<String?> = CompletableDeferred(),
-)
 
 /**
  * Uygulamanın ağ tarafındaki tek giriş noktası: keşif + gömülü TCP sunucusu + oturum akışı.
@@ -301,6 +185,32 @@ class AppController {
         _inputs.value?.trySend(RemoteFullscreenEvent(kind))
     }
 
+    private var reconnectJob: Job? = null
+
+    @kotlin.concurrent.Volatile
+    private var activeViewer: MediaPeer? = null
+
+    private val _audioAvailable = MutableStateFlow(false)
+
+    /** İzleyici: karşıdan ses geliyor mu (hoparlör simgesi buna göre etkin görünür). */
+    val audioAvailable: StateFlow<Boolean> = _audioAvailable.asStateFlow()
+
+    /** Hoparlör simgesi: ses kapalı mı. */
+    val audioMuted: StateFlow<Boolean> = AppSettings.audioMuted
+
+    fun setAudioMuted(muted: Boolean) {
+        AppSettings.setAudioMuted(muted)
+        activeViewer?.setAudioEnabled(!muted)
+    }
+
+    @kotlin.concurrent.Volatile
+    private var manualDisconnect = false
+
+    private val _reconnecting = MutableStateFlow<Reconnecting?>(null)
+
+    /** İstemci tarafı: koptuktan sonra yeniden bağlanma sürüyorsa bilgisi, yoksa `null`. */
+    val reconnecting: StateFlow<Reconnecting?> = _reconnecting.asStateFlow()
+
     private var started = false
 
     fun start() {
@@ -361,6 +271,7 @@ class AppController {
     }
 
     fun disconnect() {
+        manualDisconnect = true
         val current = _session.value ?: return
         scope.launch {
             runCatching { current.connection.send(Bye("Kullanıcı kapattı")) }
@@ -368,9 +279,55 @@ class AppController {
         }
     }
 
-    /** Karşı cihaza bağlanıp [mode] için oturum ister. */
+    /** Karşı cihaza bağlanıp [mode] için oturum ister. Oturum beklenmedik şekilde koparsa (ayar açıksa) kendiliğinden yeniden bağlanır. */
     fun connect(host: String, port: Int, mode: SessionMode) {
-        scope.launch {
+        reconnectJob?.cancel()
+        _reconnecting.value = null
+        manualDisconnect = false
+        reconnectJob = scope.launch {
+            var reconnecting = false
+            var attempt = 0
+            var peer: DeviceInfo? = null
+            while (true) {
+                val outcome = runViewerSession(host, port, mode)
+                outcome.peer?.let { peer = it }
+                when (outcome.end) {
+                    ViewerEnd.LOST -> attempt = 0 // bağlıydı, koptu: deneme sayacı sıfırlanır
+                    ViewerEnd.NOT_CONNECTED -> if (reconnecting) attempt++ else break
+                    ViewerEnd.ENDED -> break
+                }
+                val known = peer
+                // Sessiz yeniden bağlanma yalnızca kayıtlı güven belirteci varsa yapılır; yoksa PIN yeniden sorulurdu.
+                if (!AppSettings.autoReconnect.value || manualDisconnect || known == null ||
+                    TrustStore.hostToken(known.id) == null
+                ) {
+                    break
+                }
+                if (attempt >= RECONNECT_DELAYS_SECONDS.size) {
+                    _status.value = "${known.name} cihazına yeniden bağlanılamadı"
+                    break
+                }
+                reconnecting = true
+                _reconnecting.value = Reconnecting(known.name, attempt + 1, RECONNECT_DELAYS_SECONDS.size)
+                _status.value = "Bağlantı koptu. ${known.name} cihazına yeniden bağlanılıyor (${attempt + 1}/${RECONNECT_DELAYS_SECONDS.size})…"
+                delay(RECONNECT_DELAYS_SECONDS[attempt] * 1000L)
+                if (manualDisconnect) break
+            }
+            _reconnecting.value = null
+        }
+    }
+
+    /** Yeniden bağlanma beklenirken "Vazgeç". */
+    fun cancelReconnect() {
+        manualDisconnect = true
+        reconnectJob?.cancel()
+        _reconnecting.value = null
+        _status.value = "Yeniden bağlanmaktan vazgeçildi"
+    }
+
+    private suspend fun runViewerSession(host: String, port: Int, mode: SessionMode): ViewerOutcome = coroutineScope {
+            var end = ViewerEnd.NOT_CONNECTED
+            var peerDevice: DeviceInfo? = null
             _status.value = "$host adresine bağlanılıyor…"
             var connection: ControlConnection? = null
             var session: ActiveSession? = null
@@ -380,20 +337,33 @@ class AppController {
             var mediaViewer: MediaPeer? = null
             var signals: Channel<Message>? = null
             var rtcWatchdog: Job? = null
+            var audioJob: Job? = null
+            var heartbeat: Job? = null
             var byeReason: String? = null
             val rtcConnected = MutableStateFlow(false)
             // Yalnızca en son kare çözülür: yavaş cihazda eski kareler birikmez.
             val frames = Channel<Frame>(Channel.CONFLATED)
             try {
+                ServerLog.add("→ $host:$port bağlanılıyor (${mode.label})")
                 val conn = ControlClient.open(selector, host, port)
                 connection = conn
+                ServerLog.add("→ $host: TCP bağlandı, Hello gönderiliyor")
                 conn.send(Hello(self))
-                val rawHello = withTimeoutOrNull(5_000) { conn.receive() } as? Hello
-                    ?: error("Cihaz yanıt vermedi")
+                var timedOut = false
+                val first = withTimeoutOrNull(8_000) { conn.receive() } ?: run { timedOut = true; null }
+                val rawHello = when {
+                    first is Hello -> first
+                    first is SessionResponse -> error("Cihaz bağlantıyı reddetti: ${first.reason ?: "bilinmeyen neden"}")
+                    timedOut -> error("Cihaz yanıt vermedi (8 sn zaman aşımı: bağlantı kuruldu ama karşı uygulama cevap vermedi)")
+                    else -> error("Cihaz bağlantıyı hemen kapattı (karşı cihazda hata olabilir; orada durum satırına bak)")
+                }
                 val hello = rawHello.copy(device = rawHello.device.sanitizedOrNull() ?: error("Geçersiz cihaz bilgisi"))
+                peerDevice = hello.device
+                ServerLog.add("→ $host: Hello alındı (${hello.device.name}), anahtar değişimi")
                 if (hello.device.protocolVersion != PROTOCOL_VERSION) error("Protokol sürümü uyumsuz")
                 // Bundan sonraki her şey AES-GCM ile şifrelidir; kurulamazsa şifresiz devam edilmez.
                 val channel = conn.secureAsClient()
+                ServerLog.add("→ $host: güvenli kanal kuruldu, oturum isteniyor")
 
                 val savedToken = TrustStore.hostToken(hello.device.id)
                 val proof = if (savedToken != null && hello.challenge != null) {
@@ -423,7 +393,7 @@ class AppController {
                             }
                             if (pin == null) {
                                 _status.value = "PIN girilmedi, bağlantı iptal edildi"
-                                return@launch
+                                return@coroutineScope ViewerOutcome(ViewerEnd.NOT_CONNECTED, peerDevice)
                             }
                             conn.send(PinAnswer(TrustStore.pinProof(pin, channel.binding)))
                         }
@@ -433,7 +403,7 @@ class AppController {
                 val response = pending
                 if (!response.accepted) {
                     _status.value = "${hello.device.name}: ${response.reason ?: "Reddedildi"}"
-                    return@launch
+                    return@coroutineScope ViewerOutcome(ViewerEnd.NOT_CONNECTED, peerDevice)
                 }
 
                 // Host "hatırla" dediyse verdiği belirteci sakla: sonraki bağlantılar onay sormadan kabul edilir.
@@ -441,6 +411,7 @@ class AppController {
 
                 val active = ActiveSession(hello.device, mode, SessionRole.VIEWER, conn)
                 session = active
+                end = ViewerEnd.ENDED
                 _session.value = active
                 _status.value = "${hello.device.name} ile ${mode.label} oturumu açık"
 
@@ -464,8 +435,28 @@ class AppController {
                 }
 
                 // Faz 3'te burada medya (WebRTC) sinyalleşmesi başlayacak.
+                // Canlılık: 3 sn'de bir Ping; host Pong döner. Bu sürede hiçbir şey gelmezse (Wi-Fi'dan çıkıldı, host kapandı…)
+                // bağlantı ölü sayılır, kapatılır ve (ayar açıksa) yeniden bağlanılır.
+                heartbeat = launch {
+                    while (true) {
+                        delay(HEARTBEAT_INTERVAL_MS)
+                        try {
+                            conn.send(Ping(PlatformStorage.nowMillis()))
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            conn.close()
+                            return@launch
+                        }
+                    }
+                }
                 while (true) {
-                    when (val message = conn.receive() ?: break) {
+                    val received = withTimeoutOrNull(VIEWER_SILENCE_TIMEOUT_MS) { conn.receive() }
+                    if (received == null) {
+                        _status.value = "Bağlantı yanıt vermiyor, kesildi"
+                        break
+                    }
+                    when (val message = received) {
                         is Frame -> {
                             // Alındığı anda onayla: host gidiş-dönüş süresinden kaliteyi ayarlar.
                             frames.trySend(message)
@@ -492,7 +483,12 @@ class AppController {
                                     }
                                     if (state == MediaState.FAILED) queue.trySend(RtcFailed("WebRTC bağlantısı kurulamadı"))
                                 },
-                            )?.also { mediaViewer = it }
+                            )?.also {
+                                mediaViewer = it
+                                activeViewer = it
+                                it.setAudioEnabled(!AppSettings.audioMuted.value)
+                                audioJob = scope.launch { it.hasAudio.collect { present -> _audioAvailable.value = present } }
+                            }
                             if (viewer == null) {
                                 queue.trySend(RtcFailed("WebRTC başlatılamadı"))
                             } else {
@@ -516,10 +512,14 @@ class AppController {
                     }
                 }
                 _status.value = byeReason?.let { "Oturum sona erdi: $it" } ?: "Oturum sona erdi"
+                // Bye olmadan kapanma = bağlantı koptu (kullanıcı kendisi kapattıysa değil).
+                if (byeReason == null && !manualDisconnect) end = ViewerEnd.LOST
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 _status.value = "Bağlantı hatası: ${e.message ?: e::class.simpleName}"
+                ServerLog.add("→ $host: HATA ${e::class.simpleName}: ${e.message}")
+                if (session != null && !manualDisconnect) end = ViewerEnd.LOST
             } finally {
                 if (session != null) {
                     _frame.value = null
@@ -532,12 +532,16 @@ class AppController {
                 frames.close()
                 decoder?.cancel()
                 rtcWatchdog?.cancel()
+                audioJob?.cancel()
+                heartbeat?.cancel()
                 mediaViewer?.close()
+                if (activeViewer === mediaViewer) activeViewer = null
+                _audioAvailable.value = false
                 signals?.close()
                 session?.let { clearSession(it) }
                 connection?.close()
             }
-        }
+            ViewerOutcome(end, peerDevice)
     }
 
     /** Bize gelen bir TCP bağlantısını (host tarafı) yönetir. */
@@ -570,8 +574,16 @@ class AppController {
             }
         }
         try {
-            val rawHello = withTimeoutOrNull(10_000) { connection.receive() } as? Hello ?: return
-            val peerDevice = rawHello.device.sanitizedOrNull() ?: return
+            val firstMessage = withTimeoutOrNull(10_000) { connection.receive() }
+            val rawHello = firstMessage as? Hello ?: run {
+                ServerLog.add("${connection.remoteHost}: Hello alınamadı (${if (firstMessage == null) "sessiz/kapandı" else "beklenmeyen mesaj"})")
+                return
+            }
+            ServerLog.add("${connection.remoteHost}: Hello alındı (${rawHello.device.name})")
+            val peerDevice = rawHello.device.sanitizedOrNull() ?: run {
+                _status.value = "Gelen bağlantı reddedildi: geçersiz cihaz bilgisi (${rawHello.device.name.take(40)})"
+                return
+            }
             val hello = rawHello.copy(device = peerDevice)
             if (hello.device.protocolVersion != PROTOCOL_VERSION) {
                 connection.send(SessionResponse(false, "Protokol sürümü uyumsuz"))
@@ -579,17 +591,24 @@ class AppController {
             }
             val challenge = PlatformStorage.newToken()
             connection.send(Hello(self, challenge = challenge))
-            val channel = connection.secureAsHost() ?: return
+            ServerLog.add("${connection.remoteHost}: Hello gönderildi (${connection.sentBytes} bayt), anahtar değişimi bekleniyor")
+            val channel = connection.secureAsHost() ?: run {
+                ServerLog.add("${connection.remoteHost}: anahtar değişimi gelmedi (tarama/yoklama olabilir)")
+                return
+            }
+            ServerLog.add("${connection.remoteHost}: güvenli kanal kuruldu")
 
             while (true) {
                 // Oturum açılmadan önce bağlantı boşta tutulamaz: 60 sn sessizlik bağlantıyı kapatır.
-                val next = if (session == null) withTimeoutOrNull(60_000) { connection.receive() } else connection.receive()
+                val next = withTimeoutOrNull(if (session == null) 60_000L else HOST_SILENCE_TIMEOUT_MS) { connection.receive() }
                 when (val message = next ?: break) {
                     is SessionRequest -> {
                         if (_session.value != null) {
-                            connection.send(SessionResponse(false, "Cihaz meşgul"))
+                            connection.send(SessionResponse(false, "Cihaz meşgul: ${_session.value?.peer?.name ?: "başka bir oturum"} bağlı"))
                             continue
                         }
+                        _status.value = "${peerDevice.name} bağlantı istiyor…"
+                        ServerLog.add("${connection.remoteHost}: oturum isteği (${message.mode.label})")
                         // Kayıtlı güven: geçerli kanıt + kayıtlı düzey istenen yöntemi kapsıyorsa PIN'siz, izinsiz kabul.
                         val nowMs = PlatformStorage.nowMillis()
                         val known = message.trustProof?.let { proof ->
@@ -624,7 +643,7 @@ class AppController {
                         val streams = message.mode.streamsScreen
                         // JPEG yakalayıcı yoksa (Android) yalnızca WebRTC ile paylaşılabilir.
                         val newCapturer = if (streams) createScreenCapturer() else null
-                        val rtcPossible = streams && message.webrtc && isWebRtcHostSupported()
+                        val rtcPossible = streams && message.webrtc && isWebRtcHostSupported() && !AppSettings.compatibleCapture.value
                         if (streams && newCapturer == null && !rtcPossible) {
                             connection.send(SessionResponse(false, "Bu cihaz henüz ekran paylaşamıyor"))
                             continue
@@ -752,7 +771,10 @@ class AppController {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            // Karşı taraf bağlantıyı düşürdü ya da bozuk mesaj gönderdi: bağlantıyı kapatmak yeterli.
+            // Karşı taraf bağlantıyı düşürdü ya da bozuk mesaj gönderdi: bağlantıyı kapatmak yeterli. Ama sessizce
+            // yutmayız: sorun durum satırında görünür (örn. şifreleme/protokol hatası, kimlik bilgisi reddi).
+            _status.value = "Gelen bağlantı işlenemedi: ${e.message ?: e::class.simpleName}"
+            ServerLog.add("${connection.remoteHost}: HATA ${e::class.simpleName}: ${e.message}")
         } finally {
             streamJob?.cancel()
             mediaHost?.close()
@@ -875,7 +897,7 @@ class AppController {
         channel: ChannelCrypto,
     ): UserDecision {
         val address = connection.remoteHost
-        if (isLockedOut(address)) {
+        if (pinLockout.isLockedOut(address)) {
             return UserDecision(false, false, "Çok fazla başarısız deneme. 5 dakika sonra tekrar deneyin")
         }
         // PIN, platformun güvenli rastgele UUID'lerinden türetilir (kotlin.random güvenli değildir).
@@ -886,7 +908,8 @@ class AppController {
 
         val request = IncomingRequest(peer, mode, channel.verificationCode, pin, address)
         // Tek bekleyen istek: yenisi gelince eskisinin penceresini ezmez, meşgul diye reddedilir.
-        if (!_incoming.compareAndSet(null, request)) {
+        if (_incoming.compareAndSet(null, request)) PlatformUi.notifyIncomingRequest?.invoke(peer.name)
+        if (_incoming.value !== request) {
             return UserDecision(false, false, "Başka bir bağlantı isteği yanıt bekliyor, biraz sonra tekrar deneyin")
         }
         var allowed = false
@@ -923,30 +946,11 @@ class AppController {
         } finally {
             _incoming.update { if (it === request) null else it }
         }
-        if (allowed) pinFailures.update { it - address } else recordFailure(address)
+        if (allowed) pinLockout.clear(address) else pinLockout.recordFailure(address)
         return UserDecision(allowed, request.remember, reason)
     }
 
-    /** Başarısız PIN denemelerinin adres başına sayısı ve ilk başarısızlığın zamanı. */
-    private class PinFailure(val count: Int, val since: TimeMark)
-
-    private val pinFailures = MutableStateFlow<Map<String, PinFailure>>(emptyMap())
-
-    private fun isLockedOut(address: String): Boolean {
-        val failure = pinFailures.value[address] ?: return false
-        if (failure.since.elapsedNow() > 5.minutes) {
-            pinFailures.update { it - address }
-            return false
-        }
-        return failure.count >= 3
-    }
-
-    private fun recordFailure(address: String) {
-        pinFailures.update { map ->
-            val old = map[address]?.takeIf { it.since.elapsedNow() <= 5.minutes }
-            map + (address to PinFailure((old?.count ?: 0) + 1, old?.since ?: TimeSource.Monotonic.markNow()))
-        }
-    }
+    private val pinLockout = PinLockout()
 
     /** Sinyalleşme mesajlarını sırayla gönderen kuyruk (teklif ICE adaylarından önce gitmeli). Kapatılınca biter. */
     private fun signalQueue(connection: ControlConnection): Channel<Message> {

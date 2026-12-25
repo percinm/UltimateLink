@@ -9,7 +9,7 @@ import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
 
 @Composable
-actual fun RemoteVideoSurface(modifier: Modifier) {
+actual fun RemoteVideoSurface(modifier: Modifier, fill: Boolean) {
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -19,6 +19,11 @@ actual fun RemoteVideoSurface(modifier: Modifier) {
                 setEnableHardwareScaler(true)
                 RemoteVideoHub.setRenderer(this)
             }
+        },
+        update = { view ->
+            view.setScalingType(
+                if (fill) RendererCommon.ScalingType.SCALE_ASPECT_FILL else RendererCommon.ScalingType.SCALE_ASPECT_FIT,
+            )
         },
         onRelease = { view ->
             RemoteVideoHub.setRenderer(null)

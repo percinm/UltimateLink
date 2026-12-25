@@ -1,17 +1,7 @@
 package org.percin.ultimatelink
 
-import org.percin.ultimatelink.protocol.FullscreenKind
-import org.percin.ultimatelink.protocol.MediaKey
-import org.percin.ultimatelink.protocol.RemoteService
-import org.percin.ultimatelink.protocol.PointerAction
-import org.percin.ultimatelink.protocol.PointerButton
-import org.percin.ultimatelink.protocol.RemotePointerEvent
-import org.percin.ultimatelink.protocol.SpecialKey
-import java.awt.GraphicsEnvironment
-import java.awt.MouseInfo
-import java.awt.Point
-import java.awt.Robot
-import java.awt.Toolkit
+import org.percin.ultimatelink.protocol.*
+import java.awt.*
 import java.awt.datatransfer.StringSelection
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
@@ -120,8 +110,16 @@ private class JvmInputInjector : InputInjector {
         robot.mouseMove(x, y)
         when (event.action) {
             PointerAction.MOVE -> Unit
-            PointerAction.DOWN -> robot.mousePress(buttonMask(event.button))
-            PointerAction.UP -> robot.mouseRelease(buttonMask(event.button))
+            PointerAction.DOWN -> {
+                // Önce imleç gerçekten oraya varsın: macOS ve bazı Windows uygulamaları, taşıma olayını görmeden gelen
+                // basışı eski konuma ya da hiç saymaz (özellikle çift tıkta).
+                robot.delay(CLICK_SETTLE_MS)
+                robot.mousePress(buttonMask(event.button))
+            }
+            PointerAction.UP -> {
+                robot.delay(CLICK_SETTLE_MS)
+                robot.mouseRelease(buttonMask(event.button))
+            }
             PointerAction.SCROLL -> {
                 val notches = event.scrollY.roundToInt()
                     .let { if (it == 0 && event.scrollY != 0f) (if (event.scrollY > 0f) 1 else -1) else it }
@@ -184,6 +182,7 @@ private class JvmInputInjector : InputInjector {
         const val MAX_NOTCHES = 10
         const val MAX_TEXT_LENGTH = 1000
         const val PASTE_SETTLE_MS = 120
+        const val CLICK_SETTLE_MS = 12
     }
 }
 
