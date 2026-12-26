@@ -18,17 +18,20 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
-import androidx.compose.ui.input.pointer.positionChange
-import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -80,6 +83,7 @@ fun MainScreen(controller: AppController) {
             onFullscreen = controller::sendFullscreen,
             onText = controller::sendText,
             onKey = controller::sendKey,
+            onShortcut = controller::sendShortcut,
             onDisconnect = controller::disconnect,
             notice = hostNotice,
         )
@@ -94,6 +98,7 @@ fun MainScreen(controller: AppController) {
             onPointer = controller::sendPointer,
             onText = controller::sendText,
             onKey = controller::sendKey,
+            onShortcut = controller::sendShortcut,
             onDisconnect = controller::disconnect,
             audioAvailable = audioAvailable,
             audioMuted = audioMuted,
@@ -137,6 +142,8 @@ fun MainScreen(controller: AppController) {
                 }
             }
         }
+
+        item { ControlPermissionBanner() }
 
         reconnecting?.let { r ->
             item {
@@ -418,6 +425,7 @@ private fun ViewerScreen(
     onPointer: (RemotePointerEvent) -> Unit,
     onText: (String) -> Unit,
     onKey: (SpecialKey) -> Unit,
+    onShortcut: (RemoteShortcutEvent) -> Unit,
     onDisconnect: () -> Unit,
     audioAvailable: Boolean,
     audioMuted: Boolean,
@@ -479,7 +487,7 @@ private fun ViewerScreen(
                     val longPress = viewConfiguration.longPressTimeoutMillis
                     var dragging = false
                     var longPressed = false
-                    var lastPos = start
+                    var lastPos: Offset
                     var currentEventTime = down.uptimeMillis
                     while (true) {
                         val waiting = !dragging && !longPressed
@@ -577,6 +585,48 @@ private fun ViewerScreen(
     }
     var toolbarOpen by remember { mutableStateOf(true) }
     var keyboardOpen by remember { mutableStateOf(false) }
+    val sticky = remember { StickyModifiers() }
+    val latestOnText by rememberUpdatedState(onText)
+    val latestOnKey by rememberUpdatedState(onKey)
+    val latestOnShortcut by rememberUpdatedState(onShortcut)
+    // Seçili düzenleyici tuş varsa bir sonraki tuş/harf kısayol olarak gider ve seçim kalkar.
+    val stickyKey: (SpecialKey) -> Unit = { key ->
+        if (sticky.any) {
+            latestOnShortcut(sticky.make(key.toShortcutKey()))
+            sticky.clear()
+        } else {
+            latestOnKey(key)
+        }
+    }
+    val stickyText: (String) -> Unit = { text ->
+        val direct = text.singleOrNull()?.let(::charToShortcutKey)
+        if (sticky.any && direct != null) {
+            latestOnShortcut(sticky.make(direct))
+            sticky.clear()
+        } else {
+            latestOnText(text)
+        }
+    }
+    // Uzak ekrana fiziksel klavye: ekran odaktayken Ctrl/Alt/Cmd kısayolları ve yazılar host'a gider.
+    val screenFocus = remember { FocusRequester() }
+    val latestKeyboardOpen by rememberUpdatedState(keyboardOpen)
+    LaunchedEffect(control, keyboardOpen) {
+        if (control && !keyboardOpen) runCatching { screenFocus.requestFocus() }
+    }
+    val keyCapture = if (control) {
+        Modifier
+            .focusRequester(screenFocus)
+            .onPreviewKeyEvent { it.forward(onShortcut = { s -> latestOnShortcut(s) }, onText = { t -> latestOnText(t) }) }
+            .focusable()
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (!latestKeyboardOpen) runCatching { screenFocus.requestFocus() }
+                }
+            }
+    } else {
+        Modifier
+    }
 
     // Uzak görüntü, sistem çubukları ve kamera çentiği (cutout) dışındaki güvenli alana yerleşir: çentik görüntünün
     // üstünü örtmesin. Dokunma koordinatları da aynı kutudan hesaplandığı için tıklamalar görüntüyle hizalı kalır.
@@ -605,18 +655,22 @@ private fun ViewerScreen(
                 }
                 RemoteVideoSurface(surfaceModifier, fill = fillScreen)
             } else if (frame != null) {
+                // Pencere akıştan küçükse (küçültme) mipmap'li süzme metni okunur tutar, bilinear ise tırtıklandırır;
+                // büyütürken kübik süzme daha keskindir.
+                val shrinking = (boxSize.width in 1 until frame.width) || (boxSize.height in 1 until frame.height)
                 Image(
                     bitmap = frame,
                     contentDescription = "Uzak ekran",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = if (fillScreen) ContentScale.Crop else ContentScale.Fit,
+                    filterQuality = if (shrinking) FilterQuality.Medium else FilterQuality.High,
                 )
             } else {
                 Text("Ekran bekleniyor…", style = MaterialTheme.typography.bodyMedium, color = Color.White)
             }
 
             // Dokunma/fare yakalama katmanı: yerel video yüzeyinin (SurfaceView) üstünde, araç çubuğunun altında.
-            Box(modifier = Modifier.matchParentSize().then(gestures))
+            Box(modifier = Modifier.matchParentSize().then(keyCapture).then(gestures))
 
             Surface(
                 modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
@@ -668,24 +722,25 @@ private fun ViewerScreen(
                     .padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                RemoteTextInput(onText = onText, onKey = onKey, modifier = Modifier.fillMaxWidth())
+                RemoteTextInput(onText = stickyText, onKey = stickyKey, modifier = Modifier.fillMaxWidth())
+                ShortcutBar(sticky, session.peer.platform, onShortcut)
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    KeyButton("⌫") { onKey(SpecialKey.BACKSPACE) }
-                    KeyButton("⏎") { onKey(SpecialKey.ENTER) }
-                    KeyButton("Tab") { onKey(SpecialKey.TAB) }
-                    KeyButton("Esc") { onKey(SpecialKey.ESCAPE) }
-                    KeyButton("←") { onKey(SpecialKey.LEFT) }
-                    KeyButton("↑") { onKey(SpecialKey.UP) }
-                    KeyButton("↓") { onKey(SpecialKey.DOWN) }
-                    KeyButton("→") { onKey(SpecialKey.RIGHT) }
-                    KeyButton("Del") { onKey(SpecialKey.DELETE) }
-                    KeyButton("Home") { onKey(SpecialKey.HOME) }
-                    KeyButton("End") { onKey(SpecialKey.END) }
-                    KeyButton("PgUp") { onKey(SpecialKey.PAGE_UP) }
-                    KeyButton("PgDn") { onKey(SpecialKey.PAGE_DOWN) }
+                    KeyButton("⌫") { stickyKey(SpecialKey.BACKSPACE) }
+                    KeyButton("⏎") { stickyKey(SpecialKey.ENTER) }
+                    KeyButton("Tab") { stickyKey(SpecialKey.TAB) }
+                    KeyButton("Esc") { stickyKey(SpecialKey.ESCAPE) }
+                    KeyButton("←") { stickyKey(SpecialKey.LEFT) }
+                    KeyButton("↑") { stickyKey(SpecialKey.UP) }
+                    KeyButton("↓") { stickyKey(SpecialKey.DOWN) }
+                    KeyButton("→") { stickyKey(SpecialKey.RIGHT) }
+                    KeyButton("Del") { stickyKey(SpecialKey.DELETE) }
+                    KeyButton("Home") { stickyKey(SpecialKey.HOME) }
+                    KeyButton("End") { stickyKey(SpecialKey.END) }
+                    KeyButton("PgUp") { stickyKey(SpecialKey.PAGE_UP) }
+                    KeyButton("PgDn") { stickyKey(SpecialKey.PAGE_DOWN) }
                 }
             }
         }

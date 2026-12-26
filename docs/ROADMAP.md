@@ -79,3 +79,15 @@ Roller oturum bazında belirlenir.
 - Ses: izleyici (masaüstü/Android) WebRTC ses parçasını çalar, sağ üstteki hoparlör simgesi ile açılıp kapanır. Masaüstü host sesi, Ayarlar'da seçilen geri döngü aygıtından (BlackHole/Stereo Mix/Monitor) gönderir. Android host ses göndermez (MediaProjection playback capture + özel ses modülü gerekir). Görüntüsüz (INPUT_ONLY) modda ses yok.
 - AppController: StreamTuning, SessionModels, PinLockout ayrı dosyalara alındı. `-Xexpect-actual-classes`, deprecated simge yükleme ve Integer uyarıları temizlendi.
 - Masaüstü izleme: pencere tam ekranı (düğme + F11, Esc ile çıkış); gerçek fare düğmeleri (sol/sağ/orta, sürükleme) olduğu gibi iletilir; host tarafında tıklama öncesi/sonrası kısa bekleme (macOS çift tık).
+- Görüntü kalitesi profilleri (Akıcı / Dengeli / Yüksek kalite): izleyici Ayarlar'dan seçer, `SessionRequest.quality` ile host'a gider (eski sürümde alan yok → Dengeli). Host göndericinin kodlama üst sınırını (`maxBitrate`) ve gerekirse bozulma önceliğini (kare hızı / çözünürlük) yazar; `PeerConnection.setBitrate` tek başına akışın kendi ~2,5 Mbps varsayılan sınırını açmıyordu. Masaüstü host'ta webrtc-java alanları yansımayla ayarlanır (`SenderTuning.jvm.kt`, sonuç Tanılama > Bağlantı olayları'nda "yayın profili …" satırı), Android host'ta `RtpParameters.Encoding.maxBitrateBps`. Masaüstü izleyicide görüntü küçültülürken mipmap'li süzme.
+
+## Klavye kısayolları
+- `RemoteShortcutEvent` (Ctrl/Alt/Shift/Meta + tuş). Meta host'ta Win tuşudur (macOS host'ta Cmd); izleyicideki Cmd de Win olarak gider.
+- Masaüstü/harici klavye: uzak ekran odaktayken tuşlar host'a gider (Ctrl/Alt/Cmd kısayolları, F tuşları, harf/rakam, Türkçe karakterler metin olarak).
+- Ekranda: Ctrl/Alt/Shift/Win(Cmd) seçicileri + Kopyala/Yapıştır/Kes/Tümü/Geri al/Alt+Tab/Win.
+- Sınırlar: Android host desteklemez; Ctrl+Alt+Del, Win+L, UAC/kilit ekranı gönderilemez; Mac'te Cmd+Tab/Cmd+Q yerel olarak yakalanır (ekran düğmelerini kullan).
+
+## Pano eşitleme ve izin ön kontrolü
+- `ClipboardEvent` + `ClipboardLink`: girdiye izinli oturumda metin panosu iki yönlü otomatik eşitlenir (700 ms yoklama, yankı engeli, başlangıç içeriği gönderilmez). Ayar: "Panoyu eşitle". iOS'ta pano köprüsü yok (eşitlenmez).
+- `Hello.canControl`: host kontrol edilemiyorsa izleyici PIN sormadan hatayı gösterir. Ana ekranda `ControlPermissionBanner` (Android Erişilebilirlik / macOS izni).
+- Android 10+ pano yalnızca uygulama ön plandayken okunur; host arka plandayken pano karşıya gitmez.

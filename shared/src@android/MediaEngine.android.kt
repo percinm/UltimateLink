@@ -107,7 +107,7 @@ private abstract class AndroidBasePeer(
     private val hostSide: Boolean,
 ) : MediaPeer, PeerConnection.Observer {
     private val statsScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private var statsJob: kotlinx.coroutines.Job? = null
+    private var statsJob: Job? = null
 
     private val lock = Any()
     private var remoteDescriptionSet = false
@@ -191,11 +191,14 @@ private abstract class AndroidBasePeer(
         }
     }
 
-    /** Bit hızı ipucu: ancak çağrı nesnesi oluştuktan (yerel SDP ayarlandıktan) sonra etki eder. */
+    /** Bit hızı ipucu (seçilen [StreamQuality] profilinden): ancak çağrı nesnesi oluştuktan (yerel SDP ayarlandıktan) sonra etki eder. */
     protected fun applyBitrateHints() {
         if (!SdpTuning.API_HINTS_ENABLED) return
-        val ok = runCatching { pc.setBitrate(null, SdpTuning.START_BITRATE_BPS, SdpTuning.MAX_BITRATE_BPS) }
-        MediaDiagnostics.report("bit hızı ipucu: ${if (ok.getOrDefault(false)) "uygulandı" else "uygulanamadı"}")
+        val quality = MediaTuning.quality
+        val ok = runCatching { pc.setBitrate(null, quality.startBitrateBps, quality.maxBitrateBps) }
+        MediaDiagnostics.report(
+            "bit hızı ipucu: ${if (ok.getOrDefault(false)) "uygulandı (${quality.startBitrateBps / 1_000_000}–${quality.maxBitrateBps / 1_000_000} Mbps)" else "uygulanamadı"}",
+        )
     }
 
     protected fun fail(reason: String? = null) {
@@ -305,14 +308,14 @@ private class AndroidViewerPeer(
             track.addSink(sizeSink)
             RemoteVideoHub.setTrack(track)
         }
-        if (track is org.webrtc.AudioTrack) {
+        if (track is AudioTrack) {
             remoteAudio = track
             runCatching { track.setEnabled(audioEnabled) }
             hasAudio.value = true
         }
     }
 
-    private var remoteAudio: org.webrtc.AudioTrack? = null
+    private var remoteAudio: AudioTrack? = null
 
     @Volatile
     private var audioEnabled = true
@@ -343,12 +346,13 @@ private class AndroidHostPeer(
     private var capturer: ScreenCapturerAndroid? = null
     private var helper: SurfaceTextureHelper? = null
     private var track: VideoTrack? = null
+    private var videoSender: RtpSender? = null
 
     init {
         scope.launch {
             try {
                 start()
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 fail(e.toString())
@@ -395,14 +399,8 @@ private class AndroidHostPeer(
 
         val videoTrack = AndroidWebRtc.factory.createVideoTrack("screen", source)
         track = videoTrack
-        val sender = pc.addTrack(videoTrack, listOf("ultimatelink"))
-        // Bit hızı düşünce çözünürlüğü değil kare hızını koru (oyun akışı gibi akıcılık önce gelir).
-        val preferred = runCatching {
-            val parameters = sender.parameters
-            parameters.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
-            sender.setParameters(parameters)
-        }
-        MediaDiagnostics.report("kare hızı önceliği: ${if (preferred.getOrDefault(false)) "açık" else "uygulanamadı"}")
+        videoSender = pc.addTrack(videoTrack, listOf("ultimatelink"))
+        applySenderTuning("kurulum")
 
         pc.createOffer(
             object : SdpAdapter() {
@@ -421,9 +419,34 @@ private class AndroidHostPeer(
         )
     }
 
+    /**
+     * Akışın kendi bit hızı üst sınırı ve bant yetmediğinde neyin feda edileceği (seçilen profile göre). Kurulumda yazılan
+     * değer, çağrı nesnesi oluşmadan etkisiz kalabildiğinden bağlanınca yeniden uygulanır. Varsayılan davranış eskisi gibi
+     * kare hızını korumaktır (oyun akışı gibi akıcılık önce gelir); "Yüksek kalite" çözünürlüğü korur.
+     */
+    private fun applySenderTuning(stage: String) {
+        val quality = MediaTuning.quality
+        val sender = videoSender ?: return
+        val result = runCatching {
+            val parameters = sender.parameters
+            parameters.degradationPreference = if (quality.keepFramerate == false) {
+                RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+            } else {
+                RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+            }
+            parameters.encodings.forEach { it.maxBitrateBps = quality.maxBitrateBps }
+            sender.setParameters(parameters)
+        }
+        val text = "yayın profili ${quality.label} ($stage): " +
+            if (result.getOrDefault(false)) "üst sınır ${quality.maxBitrateBps / 1_000_000} Mbps uygulandı" else "uygulanamadı"
+        MediaDiagnostics.report(text)
+        org.percin.ultimatelink.net.ServerLog.add(text)
+    }
+
     override fun onConnected() {
         super.onConnected()
         applyBitrateHints()
+        applySenderTuning("bağlandı")
     }
 
     override fun handleSignal(message: Message) {

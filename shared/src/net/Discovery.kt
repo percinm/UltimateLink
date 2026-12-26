@@ -193,7 +193,7 @@ class UdpDiscovery(
                     _stats.update { it.copy(ownPackets = it.ownPackets + 1) }
                     continue
                 }
-                val rawHost = (datagram.address as? InetSocketAddress)?.hostname ?: continue
+                val rawHost = datagram.address.peerIp() ?: continue
                 _stats.update { it.copy(received = it.received + 1) }
                 upsert(DiscoveredDevice(info, normalizeHost(rawHost), TimeSource.Monotonic.markNow()))
             } catch (e: CancellationException) {
@@ -212,7 +212,7 @@ class UdpDiscovery(
             val info = runCatching { ProtocolJson.decodeFromString(DeviceInfo.serializer(), text) }
                 .getOrNull()?.sanitizedOrNull() ?: return
             if (info.id == self.id) return
-            val key = (address as? InetSocketAddress)?.hostname ?: return
+            val key = address.peerIp() ?: return
             val last = lastReplyAt[key]
             if (last != null && last.elapsedNow() < 3.seconds) return
             if (lastReplyAt.size > 256) lastReplyAt.clear()

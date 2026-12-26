@@ -33,7 +33,7 @@ class ControlConnection(
     private val maxPacket: Int = MAX_PACKET,
 ) {
     /** Karşı tarafın adresi (arayüzde ve hız sınırlamada kullanılır). */
-    val remoteHost: String = (socket.remoteAddress as? InetSocketAddress)?.hostname ?: "bilinmiyor"
+    val remoteHost: String = socket.remoteAddress.peerIp() ?: "bilinmiyor"
 
     private val input = socket.openReadChannel()
     private val output = socket.openWriteChannel(autoFlush = false)
@@ -45,7 +45,7 @@ class ControlConnection(
         private set
 
     /** Bağlantının yerel ucu (hangi ağ arayüzünden geldiğini görmek için; tanılama). */
-    val localHost: String = (socket.localAddress as? InetSocketAddress)?.hostname ?: "bilinmiyor"
+    val localHost: String = socket.localAddress.peerIp() ?: "bilinmiyor"
     private var crypto: ChannelCrypto? = null
 
     /** Kanal şifreliyse iki tarafta aynı olan doğrulama kodu ve bağlama değeri; değilse `null`. */
@@ -213,14 +213,14 @@ class ControlServer(
             coroutineScope {
                 while (true) {
                     val socket = server.accept()
-                    val address = (socket.remoteAddress as? InetSocketAddress)?.hostname ?: ""
+                    val address = socket.remoteAddress.peerIp() ?: ""
                     val snapshot = active.value
                     if (snapshot.values.sum() >= MAX_CONNECTIONS || (snapshot[address] ?: 0) >= MAX_PER_ADDRESS) {
                         ServerLog.add("$address: bağlantı sınırı aşıldı, kapatıldı (aktif ${snapshot[address] ?: 0})")
                         runCatching { socket.close() }
                         continue
                     }
-                    ServerLog.add("$address: TCP bağlantısı kabul edildi (yerel uç ${(socket.localAddress as? InetSocketAddress)?.hostname ?: "?"})")
+                    ServerLog.add("$address: TCP bağlantısı kabul edildi (yerel uç ${socket.localAddress.peerIp() ?: "?"})")
                     active.update { it + (address to ((it[address] ?: 0) + 1)) }
                     launch {
                         try {

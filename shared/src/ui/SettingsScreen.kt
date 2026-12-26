@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import org.percin.ultimatelink.*
 import org.percin.ultimatelink.net.DiscoveryStats
@@ -109,6 +110,34 @@ fun SettingsScreen(controller: AppController, stats: DiscoveryStats, onBack: () 
         }
 
         item {
+            val quality by AppSettings.streamQuality.collectAsState()
+            SettingsSection("Görüntü kalitesi") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StreamQuality.entries.forEach { option ->
+                        FilterChip(
+                            selected = quality == option,
+                            onClick = { AppSettings.setStreamQuality(option) },
+                            label = { Text(option.label) },
+                        )
+                    }
+                }
+                Text(
+                    quality.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                Text(
+                    "Başka bir cihazın ekranını izlerken geçerlidir; bir sonraki bağlantıda devreye girer. " +
+                        "Gerçek hızı aşağıdaki Tanılama'da (kare/sn, Mbps, sınır nedeni) görebilirsin.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+
+        item {
             val saved by AppSettings.deviceName.collectAsState()
             var draft by remember(saved) { mutableStateOf(saved) }
             SettingsSection("Cihaz adı") {
@@ -160,6 +189,22 @@ fun SettingsScreen(controller: AppController, stats: DiscoveryStats, onBack: () 
                             )
                         }
                         Switch(checked = backgroundHost, onCheckedChange = { AppSettings.setBackgroundHost(it) })
+                    }
+                }
+                val clipboardSync by AppSettings.clipboardSync.collectAsState()
+                if (ClipboardBridge.read != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Panoyu eşitle", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Kontrol oturumunda kopyaladığın metin karşı cihazın panosuna da gider (iki yönlü, yalnızca metin). " +
+                                    "Şifre yöneticisinden kopyaladıkların da geçeceğini unutma; istemezsen kapat.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = clipboardSync, onCheckedChange = { AppSettings.setClipboardSync(it) })
                     }
                 }
                 val autoReconnect by AppSettings.autoReconnect.collectAsState()

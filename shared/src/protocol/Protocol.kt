@@ -95,6 +95,11 @@ data class Hello(
     val device: DeviceInfo,
     /** Host'un bu bağlantı için ürettiği rastgele değer; güvenilen istemci bununla HMAC kanıtı üretir. */
     val challenge: String? = null,
+    /**
+     * Host kontrol edilebilir mi (Android'de Erişilebilirlik servisi açık mı, macOS'ta Erişilebilirlik izni var mı)?
+     * `null`: bilinmiyor. İzleyici, PIN sormadan önce izin eksikse kullanıcıyı uyarır.
+     */
+    val canControl: Boolean? = null,
 ) : Message
 
 /** Şifreli kanal kurulumu: geçici ECDH P-256 genel anahtarı (RAW, onaltılık). Bundan sonraki her paket AES-GCM ile şifrelenir. */
@@ -120,6 +125,8 @@ data class SessionRequest(
     val webrtc: Boolean = false,
     /** HMAC-SHA256(belirteç, challenge|istemciId|mod); belirtecin kendisi artık ağa çıkmaz. */
     val trustProof: String? = null,
+    /** İzleyicinin istediği görüntü kalitesi profili (`StreamQuality.id`); eski sürümlerde yoktur, host varsayılanı kullanır. */
+    val quality: String? = null,
 ) : Message
 
 @Serializable
@@ -226,6 +233,39 @@ data class RemoteTextEvent(val text: String) : Message
 @Serializable
 @SerialName("key")
 data class RemoteKeyEvent(val key: SpecialKey) : Message
+
+/** İki yönlü otomatik pano eşitleme (yalnızca metin, yalnızca girdiye izinli oturumlarda). */
+@Serializable
+@SerialName("clipboard")
+data class ClipboardEvent(val text: String) : Message
+
+/** Kısayollarda kullanılabilen tuşlar. Harfler/rakamlar fiziksel tuşu anlatır (host'un klavye düzenine göre yazar). */
+enum class ShortcutKey {
+    A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+    D0, D1, D2, D3, D4, D5, D6, D7, D8, D9,
+    F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+    ENTER, BACKSPACE, DELETE, TAB, ESCAPE,
+    UP, DOWN, LEFT, RIGHT,
+    HOME, END, PAGE_UP, PAGE_DOWN,
+    SPACE,
+
+    /** Yalnızca Win (Windows/Linux) ya da Cmd (macOS) tuşuna tek başına basmak için. */
+    META,
+}
+
+/**
+ * Düzenleyici tuşlarla birlikte tuş basışı (Ctrl+C, Alt+Tab, Win+D ...). [meta] host'ta Windows tuşudur
+ * (macOS host'ta Cmd). Yalnızca KONTROL oturumunda uygulanır; desteklemeyen host bunu izleyiciye bildirir.
+ */
+@Serializable
+@SerialName("shortcut")
+data class RemoteShortcutEvent(
+    val key: ShortcutKey,
+    val ctrl: Boolean = false,
+    val alt: Boolean = false,
+    val shift: Boolean = false,
+    val meta: Boolean = false,
+) : Message
 
 /**
  * Görüntüsüz mod (touchpad): göreli fare hareketi, [dx]/[dy] host ekran pikseli cinsindendir

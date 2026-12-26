@@ -19,12 +19,14 @@ object AppSettings {
     private const val KEY_DEVICE_NAME = "setting.deviceName"
     private const val KEY_KEEP_AWAKE = "setting.keepAwake"
     private const val KEY_BACKGROUND_HOST = "setting.backgroundHost"
+    private const val KEY_CLIPBOARD_SYNC = "setting.clipboardSync"
     private const val KEY_AUDIO_MUTED = "setting.audioMuted"
     private const val KEY_HOST_AUDIO_DEVICE = "setting.hostAudioDevice"
     private const val KEY_TRUST_NEVER_EXPIRES = "setting.trustNeverExpires"
     private const val KEY_FILL_SCREEN = "setting.fillScreen"
     private const val KEY_COMPATIBLE_CAPTURE = "setting.compatibleCapture"
     private const val KEY_AUTO_RECONNECT = "setting.autoReconnect"
+    private const val KEY_STREAM_QUALITY = "setting.streamQuality"
 
     const val MAX_NAME_LENGTH = 48
 
@@ -71,6 +73,15 @@ object AppSettings {
         PlatformUi.setBackgroundHost(enabled)
     }
 
+    /** Oturum sürerken metin panosu iki yönlü kendiliğinden eşitlenir (varsayılan açık). */
+    private val _clipboardSync = MutableStateFlow(PlatformStorage.getString(KEY_CLIPBOARD_SYNC) != "false")
+    val clipboardSync: StateFlow<Boolean> = _clipboardSync.asStateFlow()
+
+    fun setClipboardSync(enabled: Boolean) {
+        _clipboardSync.value = enabled
+        PlatformStorage.putString(KEY_CLIPBOARD_SYNC, enabled.toString())
+    }
+
     /** İzleyici tarafı: karşıdan gelen ses kapalı mı (sağ üstteki hoparlör simgesi). */
     private val _audioMuted = MutableStateFlow(PlatformStorage.getString(KEY_AUDIO_MUTED) == "true")
     val audioMuted: StateFlow<Boolean> = _audioMuted.asStateFlow()
@@ -108,6 +119,17 @@ object AppSettings {
     fun setFillScreen(fill: Boolean) {
         _fillScreen.value = fill
         PlatformStorage.putString(KEY_FILL_SCREEN, fill.toString())
+    }
+
+    /** Uzak ekranı izlerken istenen görüntü kalitesi profili; host'a oturum isteğiyle gider, sonraki bağlantıda geçerli olur. */
+    private val _streamQuality = MutableStateFlow(
+        StreamQuality.fromId(PlatformStorage.getString(KEY_STREAM_QUALITY)) ?: StreamQuality.BALANCED,
+    )
+    val streamQuality: StateFlow<StreamQuality> = _streamQuality.asStateFlow()
+
+    fun setStreamQuality(quality: StreamQuality) {
+        _streamQuality.value = quality
+        PlatformStorage.putString(KEY_STREAM_QUALITY, quality.id)
     }
 
     /** Masaüstü host: WebRTC yerine uyumlu (JPEG, java.awt.Robot) ekran yakalama. Menü çubuğu/Dock gibi sistem öğeleri için yedek yol. */

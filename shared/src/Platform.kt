@@ -32,6 +32,9 @@ object PlatformUi {
     /** Bu cihazın uzaktan kontrol edilebilmesi için gereken ayar ekranını açar (Android: Erişilebilirlik). Yoksa `null`. */
     var openControlSettings: (() -> Unit)? = null
 
+    /** Bu cihaz şu an kontrol edilebilir mi (Android: Erişilebilirlik servisi açık mı)? `null`: bilinmiyor / kanca yok. */
+    var checkControlReady: (() -> Boolean?)? = null
+
     /** macOS: Sistem Ayarları > Erişilebilirlik sayfasını açar (fare/klavye enjeksiyonu izni). Yoksa `null`. */
     var openAccessibilitySettings: (() -> Unit)? = null
 

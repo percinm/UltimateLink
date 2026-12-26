@@ -37,6 +37,7 @@ private object TrayIcon : Painter() {
 fun main() = application {
     // macOS: izin ayarlarını uygulama içinden açma ve deneme kancaları (diğer sistemlerde etkisiz).
     MacPermissions.install()
+    JvmClipboard.install()
     KeepAwake.install()
     WakeOnLanCheck.install()
     HostAudio.install()

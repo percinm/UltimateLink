@@ -15,12 +15,11 @@ object SdpTuning {
     const val ENABLED = false
 
     /**
-     * PeerConnection'ın kendi bit hızı ipucu (SDP'ye dokunmaz): başlangıç ~4 Mbps, üst sınır 8 Mbps (yüksek jitter görüldüğü için temkinli).
-     * Gönderen (host) tarafında, bağlantı "çağrısı" oluştuktan sonra uygulanır. Alt sınır verilmez.
+     * PeerConnection'ın kendi bit hızı ipucu (SDP'ye dokunmaz) ve göndericinin kodlama üst sınırı. Değerler artık
+     * seçilen [StreamQuality] profilinden gelir. Gönderen (host) tarafında, bağlantı "çağrısı" oluştuktan sonra uygulanır.
+     * Alt sınır verilmez.
      */
     const val API_HINTS_ENABLED = true
-    const val START_BITRATE_BPS = 4_000_000
-    const val MAX_BITRATE_BPS = 8_000_000
 
     private const val PARAMS = "x-google-start-bitrate=5000;x-google-max-bitrate=20000"
     private val VIDEO_CODECS = setOf("VP8", "VP9", "H264", "H265", "AV1", "AV1X")

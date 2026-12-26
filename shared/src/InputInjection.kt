@@ -11,6 +11,9 @@ interface InputInjector {
 
     fun pressKey(key: SpecialKey)
 
+    /** Düzenleyici tuşlu kısayol. Desteklenmiyorsa `false` döner. */
+    fun pressShortcut(shortcut: RemoteShortcutEvent): Boolean = false
+
     /**
      * Görüntüsüz mod (touchpad, medya tuşları) bu cihazda destekleniyor mu? Android gibi imleci
      * olmayan hedeflerde `false`; bu durumda host görüntüsüz mod isteğini reddeder.

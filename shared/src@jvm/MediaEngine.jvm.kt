@@ -101,11 +101,12 @@ private abstract class BasePeer(
     }
 
     /**
-     * Bit hızı ipucu. webrtc-java'nın bu sürümünde `setBitrate` varsa yansıma ile çağrılır (derleme
-     * zamanında API'ye bağımlı olmamak için); yoksa sessizce atlanır ve tanılamaya yazılır.
+     * Bit hızı ipucu (seçilen [StreamQuality] profilinden). webrtc-java'nın bu sürümünde `setBitrate` varsa yansıma ile
+     * çağrılır (derleme zamanında API'ye bağımlı olmamak için); yoksa sessizce atlanır ve tanılamaya yazılır.
      */
     protected fun applyBitrateHints() {
         if (!SdpTuning.API_HINTS_ENABLED) return
+        val quality = MediaTuning.quality
         val result = runCatching {
             val method = pc.javaClass.getMethod(
                 "setBitrate",
@@ -117,12 +118,16 @@ private abstract class BasePeer(
             method.invoke(
                 pc,
                 null,
-                Integer.valueOf(SdpTuning.START_BITRATE_BPS),
-                Integer.valueOf(SdpTuning.MAX_BITRATE_BPS),
+                Integer.valueOf(quality.startBitrateBps),
+                Integer.valueOf(quality.maxBitrateBps),
             )
         }
         MediaDiagnostics.report(
-            if (result.isSuccess) "bit hızı ipucu uygulandı" else "bit hızı ipucu uygulanamadı: ${result.exceptionOrNull()?.javaClass?.simpleName}",
+            if (result.isSuccess) {
+                "bit hızı ipucu uygulandı (${quality.startBitrateBps / 1_000_000}–${quality.maxBitrateBps / 1_000_000} Mbps)"
+            } else {
+                "bit hızı ipucu uygulanamadı: ${result.exceptionOrNull()?.javaClass?.simpleName}"
+            },
         )
     }
 
@@ -217,6 +222,7 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
     private var videoSource: VideoDesktopSource? = null
     private var track: VideoTrack? = null
     private var audioTrack: AutoCloseable? = null
+    private var videoSender: Any? = null
 
     init {
         try {
@@ -242,7 +248,9 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
             videoSource = source
             val videoTrack = factory.createVideoTrack("screen", source)
             track = videoTrack
-            pc.addTrack(videoTrack, listOf("ultimatelink"))
+            videoSender = pc.addTrack(videoTrack, listOf("ultimatelink"))
+            // Akışın kendi bit hızı üst sınırı: bağlantı kurulmadan yazılır (kütüphane saklar), bağlanınca yeniden uygulanır.
+            SenderTuning.report(videoSender, MediaTuning.quality, "kurulum")
             audioTrack = HostAudio.addTrack(factory, pc)
             MediaDiagnostics.report(
                 if (audioTrack != null) "video + ses parçası eklendi, teklif hazırlanıyor" else "video parçası eklendi, teklif hazırlanıyor",
@@ -279,6 +287,7 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
     override fun onConnected() {
         super.onConnected()
         applyBitrateHints()
+        SenderTuning.report(videoSender, MediaTuning.quality, "bağlandı")
     }
 
     override fun close() {

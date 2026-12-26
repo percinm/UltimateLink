@@ -112,6 +112,15 @@ class MainActivity : ComponentActivity() {
             }
         }
         PlatformUi.openControlSettings = { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        PlatformUi.checkControlReady = { AndroidInput.service != null }
+        val clipboardManager = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        // Android 10+: pano yalnızca uygulama ön plandayken okunabilir; aksi halde null döner ve eşitleme o an atlanır.
+        ClipboardBridge.read = {
+            clipboardManager.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(applicationContext)?.toString()
+        }
+        ClipboardBridge.write = { text ->
+            clipboardManager.setPrimaryClip(android.content.ClipData.newPlainText("UltimateLink", text))
+        }
         PlatformUi.backgroundHostSupported = true
         PlatformUi.setBackgroundHost = { enabled -> runOnUiThread { applyBackgroundHost(enabled) } }
         PlatformUi.notifyIncomingRequest = { name -> HostService.notifyIncoming(applicationContext, name) }

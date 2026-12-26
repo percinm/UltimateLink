@@ -155,6 +155,11 @@ class AppController {
         _inputs.value?.trySend(RemoteKeyEvent(key))
     }
 
+    /** İzleyici tarafı: düzenleyici tuşlu kısayol (Ctrl+C, Alt+Tab, Win+D ...). */
+    fun sendShortcut(shortcut: RemoteShortcutEvent) {
+        _inputs.value?.trySend(shortcut)
+    }
+
     /** Görüntüsüz mod: göreli fare hareketi (host ekran pikseli). */
     fun sendMove(dx: Float, dy: Float) {
         if (dx != 0f || dy != 0f) _inputs.value?.trySend(RemoteMoveEvent(dx, dy))
@@ -333,6 +338,7 @@ class AppController {
             var session: ActiveSession? = null
             var inputs: Channel<Message>? = null
             var sender: Job? = null
+            var clip: ClipboardLink? = null
             var decoder: Job? = null
             var mediaViewer: MediaPeer? = null
             var signals: Channel<Message>? = null
@@ -361,6 +367,14 @@ class AppController {
                 peerDevice = hello.device
                 ServerLog.add("→ $host: Hello alındı (${hello.device.name}), anahtar değişimi")
                 if (hello.device.protocolVersion != PROTOCOL_VERSION) error("Protokol sürümü uyumsuz")
+                if (mode.allowsInput && hello.canControl == false) {
+                    val where = when (hello.device.platform) {
+                        DevicePlatform.ANDROID -> "Ayarlar > Erişilebilirlik > UltimateLink'i açın"
+                        DevicePlatform.MACOS -> "Sistem Ayarları > Gizlilik ve Güvenlik > Erişilebilirlik'te UltimateLink'i açın"
+                        else -> "gerekli izni verin"
+                    }
+                    error("${hello.device.name} cihazında kontrol izni yok: orada $where, sonra tekrar bağlanın (yalnızca izlemek için İzle modunu kullanabilirsiniz)")
+                }
                 // Bundan sonraki her şey AES-GCM ile şifrelidir; kurulamazsa şifresiz devam edilmez.
                 val channel = conn.secureAsClient()
                 ServerLog.add("→ $host: güvenli kanal kuruldu, oturum isteniyor")
@@ -374,6 +388,7 @@ class AppController {
                         mode,
                         webrtc = mode.streamsScreen && isWebRtcViewerSupported(),
                         trustProof = proof,
+                        quality = AppSettings.streamQuality.value.id,
                     ),
                 )
                 _status.value = "${hello.device.name} cihazında onay bekleniyor… Güvenlik kodu: ${channel.verificationCode}"
@@ -419,6 +434,8 @@ class AppController {
                     val queue = Channel<Message>(Channel.UNLIMITED)
                     inputs = queue
                     _inputs.value = queue
+                    clip = ClipboardLink(scope) { text -> queue.trySend(ClipboardEvent(text)) }
+                    clip?.start()
                     sender = launch {
                         try {
                             for (event in queue) conn.send(event)
@@ -503,6 +520,7 @@ class AppController {
                             }
                         }
                         is HostNotice -> _hostNotice.value = message.text
+                        is ClipboardEvent -> clip?.onRemote(message.text)
                         is Ping -> conn.send(Pong(message.ts))
                         is Bye -> {
                             byeReason = message.reason
@@ -528,6 +546,7 @@ class AppController {
                 _hostNotice.value = null
                 _inputs.update { if (it === inputs) null else it }
                 inputs?.close()
+                clip?.stop()
                 sender?.cancel()
                 frames.close()
                 decoder?.cancel()
@@ -549,6 +568,7 @@ class AppController {
         var session: ActiveSession? = null
         var streamJob: Job? = null
         var injector: InputInjector? = null
+        var hostClip: ClipboardLink? = null
         var capturer: ScreenCapturer? = null
         var mediaHost: MediaPeer? = null
         var signals: Channel<Message>? = null
@@ -590,7 +610,15 @@ class AppController {
                 return
             }
             val challenge = PlatformStorage.newToken()
-            connection.send(Hello(self, challenge = challenge))
+            // Kontrol izni eksikse izleyici PIN sormadan önce bilsin (Android: Erişilebilirlik servisi, macOS: izin).
+            val canControl = try {
+                PlatformUi.checkControlReady?.invoke() ?: PlatformUi.checkInputPermission?.invoke()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                null
+            }
+            connection.send(Hello(self, challenge = challenge, canControl = canControl))
             ServerLog.add("${connection.remoteHost}: Hello gönderildi (${connection.sentBytes} bayt), anahtar değişimi bekleniyor")
             val channel = connection.secureAsHost() ?: run {
                 ServerLog.add("${connection.remoteHost}: anahtar değişimi gelmedi (tarama/yoklama olabilir)")
@@ -702,6 +730,10 @@ class AppController {
                         if (allowed) connection.send(response) else runCatching { connection.send(response) }
                         // Medya, SessionResponse gönderildikten SONRA başlar; izleyici ilk mesaj olarak onu bekler.
                         // Görüntüsüz modda hiç medya yok: yalnızca girdi mesajları dinlenir.
+                        if (allowed && message.mode.allowsInput) {
+                            hostClip = ClipboardLink(scope) { text -> connection.send(ClipboardEvent(text)) }
+                            hostClip?.start()
+                        }
                         if (allowed && streams) {
                             // Ekran Kaydı izni yoksa görüntü eksik gelir (yalnızca duvar kâğıdı); izleyici nedenini bilsin.
                             HostPermissions.screenProblem?.invoke()?.let { text ->
@@ -711,6 +743,8 @@ class AppController {
                             val queue = signalQueue(connection)
                             signals = queue
                             mediaHost = if (useRtc) {
+                                // Görüntü kalitesini izleyici seçer; eski sürümden gelen istekte alan yoktur (Dengeli).
+                                MediaTuning.quality = StreamQuality.fromId(message.quality) ?: StreamQuality.BALANCED
                                 createMediaHost(
                                     onSignal = { queue.trySend(it) },
                                     // JPEG yedeği olmayan host'ta WebRTC kurulamazsa oturumu kapat (izleyici görür).
@@ -762,6 +796,10 @@ class AppController {
                     is RemoteFullscreenEvent -> applyInput { injector?.fullscreen(message.kind) }
                     is RemoteTextEvent -> applyInput { injector?.typeText(message.text) }
                     is RemoteKeyEvent -> applyInput { injector?.pressKey(message.key) }
+                    is ClipboardEvent -> applyInput { hostClip?.onRemote(message.text) }
+                    is RemoteShortcutEvent -> applyInput {
+                        if (injector?.pressShortcut(message) != true) notifyViewer("Bu cihaz klavye kısayollarını desteklemiyor")
+                    }
                     is FrameAck -> acks.trySend(message.seq)
                     is Ping -> connection.send(Pong(message.ts))
                     is Bye -> break
@@ -776,6 +814,7 @@ class AppController {
             _status.value = "Gelen bağlantı işlenemedi: ${e.message ?: e::class.simpleName}"
             ServerLog.add("${connection.remoteHost}: HATA ${e::class.simpleName}: ${e.message}")
         } finally {
+            hostClip?.stop()
             streamJob?.cancel()
             mediaHost?.close()
             signals?.close()

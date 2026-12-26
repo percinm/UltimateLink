@@ -51,6 +51,7 @@ fun TouchpadScreen(
     onFullscreen: (FullscreenKind) -> Unit,
     onText: (String) -> Unit,
     onKey: (SpecialKey) -> Unit,
+    onShortcut: (RemoteShortcutEvent) -> Unit,
     onDisconnect: () -> Unit,
     notice: String? = null,
 ) {
@@ -60,6 +61,24 @@ fun TouchpadScreen(
     var sensitivity by remember { mutableStateOf(1.0f) }
     val latestSensitivity by rememberUpdatedState(sensitivity)
     var keyboardOpen by remember { mutableStateOf(false) }
+    val sticky = remember { StickyModifiers() }
+    val stickyKey: (SpecialKey) -> Unit = { key ->
+        if (sticky.any) {
+            onShortcut(sticky.make(key.toShortcutKey()))
+            sticky.clear()
+        } else {
+            onKey(key)
+        }
+    }
+    val stickyText: (String) -> Unit = { text ->
+        val direct = text.singleOrNull()?.let(::charToShortcutKey)
+        if (sticky.any && direct != null) {
+            onShortcut(sticky.make(direct))
+            sticky.clear()
+        } else {
+            onText(text)
+        }
+    }
     var hintVisible by remember { mutableStateOf(true) }
 
     val touchpad = Modifier.pointerInput(Unit) {
@@ -285,7 +304,8 @@ fun TouchpadScreen(
         ) { Text(if (keyboardOpen) "Klavyeyi kapat" else "Klavye") }
 
         if (keyboardOpen) {
-            RemoteTextInput(onText = onText, onKey = onKey, modifier = Modifier.fillMaxWidth())
+            RemoteTextInput(onText = stickyText, onKey = stickyKey, modifier = Modifier.fillMaxWidth())
+            ShortcutBar(sticky, session.peer.platform, onShortcut)
         }
     }
     }

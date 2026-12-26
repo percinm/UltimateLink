@@ -139,16 +139,22 @@ private class JvmInputInjector : InputInjector {
             pressKey(SpecialKey.ENTER)
             return
         }
-        val clipboard = Toolkit.getDefaultToolkit().systemClipboard
-        val previous = runCatching { clipboard.getContents(null) }.getOrNull()
-        clipboard.setContents(StringSelection(text.take(MAX_TEXT_LENGTH)), null)
-        val modifier = if (isMac) KeyEvent.VK_META else KeyEvent.VK_CONTROL
-        robot.keyPress(modifier)
-        robot.keyPress(KeyEvent.VK_V)
-        robot.keyRelease(KeyEvent.VK_V)
-        robot.keyRelease(modifier)
-        robot.delay(PASTE_SETTLE_MS) // Uygulama yapıştırmayı okumadan panoyu geri yükleme.
-        previous?.let { runCatching { clipboard.setContents(it, null) } }
+        // Bu geçici pano değişikliği otomatik pano eşitlemesine karşı tarafa gitmesin.
+        ClipboardSync.paused = true
+        try {
+            val clipboard = Toolkit.getDefaultToolkit().systemClipboard
+            val previous = runCatching { clipboard.getContents(null) }.getOrNull()
+            clipboard.setContents(StringSelection(text.take(MAX_TEXT_LENGTH)), null)
+            val modifier = if (isMac) KeyEvent.VK_META else KeyEvent.VK_CONTROL
+            robot.keyPress(modifier)
+            robot.keyPress(KeyEvent.VK_V)
+            robot.keyRelease(KeyEvent.VK_V)
+            robot.keyRelease(modifier)
+            robot.delay(PASTE_SETTLE_MS) // Uygulama yapıştırmayı okumadan panoyu geri yükleme.
+            previous?.let { runCatching { clipboard.setContents(it, null) } }
+        } finally {
+            ClipboardSync.paused = false
+        }
     }
 
     override fun pressKey(key: SpecialKey) {
@@ -172,6 +178,54 @@ private class JvmInputInjector : InputInjector {
         robot.keyRelease(code)
     }
 
+    override fun pressShortcut(shortcut: RemoteShortcutEvent): Boolean {
+        val metaCode = if (isMac) KeyEvent.VK_META else KeyEvent.VK_WINDOWS
+        val modifiers = buildList {
+            if (shortcut.ctrl) add(KeyEvent.VK_CONTROL)
+            if (shortcut.alt) add(KeyEvent.VK_ALT)
+            if (shortcut.shift) add(KeyEvent.VK_SHIFT)
+            if (shortcut.meta && shortcut.key != ShortcutKey.META) add(metaCode)
+        }
+        val code = if (shortcut.key == ShortcutKey.META) metaCode else shortcutCode(shortcut.key)
+        val pressed = ArrayList<Int>()
+        try {
+            for (m in modifiers) { robot.keyPress(m); pressed += m }
+            robot.keyPress(code)
+            pressed += code
+            robot.delay(SHORTCUT_HOLD_MS)
+        } finally {
+            // Ters sırayla bırak; hata olsa bile hiçbir tuş basılı kalmasın.
+            for (c in pressed.asReversed()) runCatching { robot.keyRelease(c) }
+        }
+        return true
+    }
+
+    private fun shortcutCode(key: ShortcutKey): Int {
+        val name = key.name
+        return when {
+            name.length == 1 -> KeyEvent.VK_A + (name[0] - 'A')
+            name.length == 2 && name[0] == 'D' && name[1].isDigit() -> KeyEvent.VK_0 + (name[1] - '0')
+            name.startsWith("F") && name.length <= 3 && name.drop(1).all { it.isDigit() } ->
+                KeyEvent.VK_F1 + (name.drop(1).toInt() - 1).coerceIn(0, 11)
+            else -> when (key) {
+                ShortcutKey.ENTER -> KeyEvent.VK_ENTER
+                ShortcutKey.BACKSPACE -> KeyEvent.VK_BACK_SPACE
+                ShortcutKey.DELETE -> KeyEvent.VK_DELETE
+                ShortcutKey.TAB -> KeyEvent.VK_TAB
+                ShortcutKey.ESCAPE -> KeyEvent.VK_ESCAPE
+                ShortcutKey.UP -> KeyEvent.VK_UP
+                ShortcutKey.DOWN -> KeyEvent.VK_DOWN
+                ShortcutKey.LEFT -> KeyEvent.VK_LEFT
+                ShortcutKey.RIGHT -> KeyEvent.VK_RIGHT
+                ShortcutKey.HOME -> KeyEvent.VK_HOME
+                ShortcutKey.END -> KeyEvent.VK_END
+                ShortcutKey.PAGE_UP -> KeyEvent.VK_PAGE_UP
+                ShortcutKey.PAGE_DOWN -> KeyEvent.VK_PAGE_DOWN
+                else -> KeyEvent.VK_SPACE
+            }
+        }
+    }
+
     private fun buttonMask(button: PointerButton): Int = when (button) {
         PointerButton.LEFT -> InputEvent.BUTTON1_DOWN_MASK
         PointerButton.MIDDLE -> InputEvent.BUTTON2_DOWN_MASK
@@ -179,6 +233,7 @@ private class JvmInputInjector : InputInjector {
     }
 
     private companion object {
+        const val SHORTCUT_HOLD_MS = 40
         const val MAX_NOTCHES = 10
         const val MAX_TEXT_LENGTH = 1000
         const val PASTE_SETTLE_MS = 120
