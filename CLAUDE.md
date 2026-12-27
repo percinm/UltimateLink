@@ -78,4 +78,4 @@ Define a `@Serializable @SerialName` type in `protocol/Protocol.kt`, add a `send
 
 ## Docs
 
-`docs/ROADMAP.md` records design decisions, platform limits and known pitfalls, and is updated as features land. Its later sections are the current ones; the "Henüz yok" list and phase markers near the top, and the README's "Şu an çalışanlar" section, are out of date.
+`docs/ROADMAP.md` records design decisions, platform limits and known pitfalls, and is updated as features land. Its later sections are the current ones; the "Henüz yok" list and phase markers near the top are out of date. `README.md` is the user-facing guide; keep its platform table and setup steps current.
