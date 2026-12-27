@@ -21,6 +21,7 @@ hem de bağlanılabilir. Android, Windows, macOS ve Linux'ta çalışır; iOS ya
 - [Güvenlik](#güvenlik)
 - [Sorun giderme](#sorun-giderme)
 - [Geliştirme](#geliştirme)
+- [Lisans](#lisans)
 
 ## Bağlantı yöntemleri
 
@@ -186,3 +187,7 @@ bilgisayarda iki kopya birbirine bağlanamaz; bağlantıyı denemek için iki ci
 | [`tools`](tools) | Windows ve macOS paketleme betikleri |
 
 Tasarım kararları, platform sınırları ve bilinen tuzaklar: [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Lisans
+
+[MIT](LICENSE)
