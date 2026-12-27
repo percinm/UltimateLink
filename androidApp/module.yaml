@@ -9,5 +9,7 @@ dependencies:
 settings:
   compose: enabled
   android:
+    # Release imzası: bilgiler git dışındaki androidApp/keystore.properties dosyasından okunur.
+    signing: enabled
     namespace: org.percin.ultimatelink
     applicationId: org.percin.ultimatelink

@@ -11,3 +11,7 @@ captures
 xcuserdata
 .run
 .idea/deploymentTargetSelector.xml
+keystore.properties
+*.jks
+*.keystore
+*.p12
