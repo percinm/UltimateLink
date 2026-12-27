@@ -1,40 +1,27 @@
 package org.percin.ultimatelink.ui
 
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import org.percin.ultimatelink.ActiveSession
+import org.percin.ultimatelink.AppController
 import org.percin.ultimatelink.protocol.*
-import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
 
-/** Parmak hareketinin hareket sayılması için dokunma toleransı (dp). */
-private const val TAP_SLOP_DP = 8f
-
-/** Bu süreden kısa dokunuş "tık" sayılır (ms). */
-private const val TAP_MAX_MS = 250L
-
-/** Tek parmak kıpırdamadan bu kadar basılı kalırsa sağ tık yapılır (ms), parmak kalkmayı beklemeden. */
-private const val LONG_PRESS_MS = 450L
-
-/** Tıktan sonra bu süre içinde yeniden basılıp tutulursa sürükleme (tık-basılı tut) başlar (ms). */
-private const val DRAG_WINDOW_MS = 300L
-
-/** Hareket mesajlarını en sık bu aralıkla göndeririz (ms): kanalı boğmadan akıcı kalır. */
-private const val FLUSH_MS = 8L
-
-/** İki parmakla bu kadar dp kaydırmak bir tekerlek çentiği eder. */
-private const val SCROLL_DP_PER_NOTCH = 18f
+private val TOUCHPAD_KEYS = listOf(
+    "Esc" to SpecialKey.ESCAPE,
+    "←" to SpecialKey.LEFT,
+    "↑" to SpecialKey.UP,
+    "↓" to SpecialKey.DOWN,
+    "→" to SpecialKey.RIGHT,
+    "⏎" to SpecialKey.ENTER,
+    "Boşluk" to SpecialKey.SPACE,
+    "⌫" to SpecialKey.BACKSPACE,
+    "Tab" to SpecialKey.TAB,
+)
 
 /**
  * Görüntüsüz mod: ekran yok, tüm alan touchpad. Tek parmak = imleç, dokunma = tık, çift dokunma = çift tık,
@@ -42,131 +29,19 @@ private const val SCROLL_DP_PER_NOTCH = 18f
  * Altta medya/ses tuşları, yön tuşları ve yazı alanı.
  */
 @Composable
-fun TouchpadScreen(
-    session: ActiveSession,
-    onMove: (Float, Float) -> Unit,
-    onButton: (PointerAction, PointerButton) -> Unit,
-    onScroll: (Float) -> Unit,
-    onMedia: (MediaKey) -> Unit,
-    onService: (RemoteService) -> Unit,
-    onFullscreen: (FullscreenKind) -> Unit,
-    onText: (String) -> Unit,
-    onKey: (SpecialKey) -> Unit,
-    onShortcut: (RemoteShortcutEvent) -> Unit,
-    onDisconnect: () -> Unit,
-    notice: String? = null,
-) {
-    val latestMove by rememberUpdatedState(onMove)
-    val latestButton by rememberUpdatedState(onButton)
-    val latestScroll by rememberUpdatedState(onScroll)
+fun TouchpadScreen(session: ActiveSession, controller: AppController) {
+    val notice by controller.hostNotice.collectAsState()
     var sensitivity by remember { mutableStateOf(1.0f) }
-    val latestSensitivity by rememberUpdatedState(sensitivity)
     var keyboardOpen by remember { mutableStateOf(false) }
-    val sticky = remember { StickyModifiers() }
-    val stickyKey: (SpecialKey) -> Unit = { sticky.sendKey(it, onKey, onShortcut) }
-    val stickyText: (String) -> Unit = { sticky.sendText(it, onText, onShortcut) }
     var hintVisible by remember { mutableStateOf(true) }
-
-    fun click(button: PointerButton) {
-        latestButton(PointerAction.DOWN, button)
-        latestButton(PointerAction.UP, button)
-    }
-
-    val touchpad = Modifier.pointerInput(Unit) {
-        var lastTapUpAt = Long.MIN_VALUE / 2
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            hintVisible = false
-            val startAt = down.uptimeMillis
-            val density = this.density
-            val slop = TAP_SLOP_DP * density
-            val dragMode = startAt - lastTapUpAt <= DRAG_WINDOW_MS
-            if (dragMode) latestButton(PointerAction.DOWN, PointerButton.LEFT)
-
-            var maxPointers = 1
-            var travel = 0f
-            var moving = false
-            var pending = Offset.Zero
-            var lastFlushAt = startAt
-            var scrollPx = 0f
-            var previousCentroid = down.position
-            var previousCount = 1
-            var lastAt = startAt
-            var longPressed = false
-
-            while (true) {
-                // İlk basışta (sürükleme modunda değilken) kıpırdamadan beklenirse sağ tık: süre dolunca olay gelmese de uyanırız.
-                val waitingForLongPress = !dragMode && !longPressed && maxPointers == 1 && !moving && travel <= slop
-                val event = if (waitingForLongPress) {
-                    withTimeoutOrNull((LONG_PRESS_MS - (lastAt - startAt)).coerceAtLeast(1L)) { awaitPointerEvent() }
-                } else {
-                    awaitPointerEvent()
-                }
-                if (event == null) {
-                    longPressed = true
-                    lastTapUpAt = Long.MIN_VALUE / 2
-                    click(PointerButton.RIGHT)
-                    continue
-                }
-                if (longPressed) {
-                    // Sağ tıktan sonra parmak kalkana kadar hiçbir şey yapma.
-                    if (event.changes.none { it.pressed }) break
-                    event.changes.forEach { it.consume() }
-                    continue
-                }
-                val pressed = event.changes.filter { it.pressed }
-                if (pressed.isEmpty()) break
-                lastAt = pressed.maxOf { it.uptimeMillis }
-                maxPointers = max(maxPointers, pressed.size)
-
-                val centroid = pressed.centroid()
-                // Parmak sayısı değişince merkez sıçrar; o kareyi hareket sayma.
-                val delta = if (pressed.size == previousCount) centroid - previousCentroid else Offset.Zero
-                previousCentroid = centroid
-                previousCount = pressed.size
-                travel += delta.getDistance()
-
-                if (pressed.size >= 2) {
-                    // Doğal kaydırma: parmak yukarı → içerik yukarı (tekerlek aşağı).
-                    scrollPx -= delta.y
-                    val step = SCROLL_DP_PER_NOTCH * density
-                    if (abs(scrollPx) >= step) {
-                        latestScroll(scrollPx / step)
-                        scrollPx = 0f
-                    }
-                } else if (maxPointers == 1) {
-                    // dp cinsinden hız → hızlanma eğrisi: yavaş harekette hassas, hızlıda uzun menzil.
-                    val deltaDp = delta / density
-                    val speed = deltaDp.getDistance()
-                    val gain = (1.6f + min(speed, 24f) * 0.12f) * latestSensitivity
-                    pending += deltaDp * gain
-                    if (!moving && (travel > slop || dragMode && travel > 0f)) moving = true
-                    if (moving && lastAt - lastFlushAt >= FLUSH_MS) {
-                        latestMove(pending.x, pending.y)
-                        pending = Offset.Zero
-                        lastFlushAt = lastAt
-                    }
-                }
-                event.changes.forEach { it.consume() }
-            }
-
-            if (moving && pending != Offset.Zero) latestMove(pending.x, pending.y)
-            val duration = lastAt - startAt
-            when {
-                longPressed -> Unit
-                dragMode -> {
-                    latestButton(PointerAction.UP, PointerButton.LEFT)
-                    lastTapUpAt = Long.MIN_VALUE / 2
-                }
-                maxPointers == 1 && travel <= slop && duration <= TAP_MAX_MS -> {
-                    click(PointerButton.LEFT)
-                    lastTapUpAt = lastAt
-                }
-                maxPointers == 2 && travel <= slop * 2 && duration <= TAP_MAX_MS -> {
-                    click(PointerButton.RIGHT)
-                }
-            }
+    val sticky = remember { StickyModifiers() }
+    val gestures = remember(controller) {
+        val actions = object : TouchpadActions {
+            override fun move(dx: Float, dy: Float) = controller.sendMove(dx, dy)
+            override fun button(action: PointerAction, button: PointerButton) = controller.sendButton(action, button)
+            override fun scroll(amount: Float) = controller.sendScroll(amount)
         }
+        TouchpadGestures(actions) { sensitivity }
     }
 
     // Tüm sayfa kaydırılabilir: yatay ya da küçük ekranda alttaki düğmelere ulaşılabilsin. Touchpad yüzeyi hareketleri
@@ -192,29 +67,21 @@ fun TouchpadScreen(
                     Text(session.peer.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     HintText("${session.mode.label} kontrol")
                 }
-                DisconnectButton("Kes", onDisconnect, PaddingValues(horizontal = 16.dp, vertical = 6.dp))
+                DisconnectButton("Kes", controller::disconnect, PaddingValues(horizontal = 16.dp, vertical = 6.dp))
             }
 
             notice?.let { MessageBar(it, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer) }
 
             // Tuşlar (Esc, yön, Enter...) nadiren gerekir: touchpad'in üstünde, kaydırılabilir tek ince satır.
             ScrollingRow {
-                KeyButton("Tam ekran") { onFullscreen(FullscreenKind.VIDEO) }
-                KeyButton("Pencere tam ekran") { onFullscreen(FullscreenKind.WINDOW) }
-                KeyButton("Esc") { onKey(SpecialKey.ESCAPE) }
-                KeyButton("←") { onKey(SpecialKey.LEFT) }
-                KeyButton("↑") { onKey(SpecialKey.UP) }
-                KeyButton("↓") { onKey(SpecialKey.DOWN) }
-                KeyButton("→") { onKey(SpecialKey.RIGHT) }
-                KeyButton("⏎") { onKey(SpecialKey.ENTER) }
-                KeyButton("Boşluk") { onKey(SpecialKey.SPACE) }
-                KeyButton("⌫") { onKey(SpecialKey.BACKSPACE) }
-                KeyButton("Tab") { onKey(SpecialKey.TAB) }
+                KeyButton("Tam ekran") { controller.sendFullscreen(FullscreenKind.VIDEO) }
+                KeyButton("Pencere tam ekran") { controller.sendFullscreen(FullscreenKind.WINDOW) }
+                TOUCHPAD_KEYS.forEach { (label, key) -> KeyButton(label) { controller.sendKey(key) } }
             }
 
             // Hazır hizmetler: host'ta uygulama varsa o, yoksa site açılır.
             ScrollingRow {
-                RemoteService.entries.forEach { service -> KeyButton(service.label) { onService(service) } }
+                RemoteService.entries.forEach { service -> KeyButton(service.label) { controller.sendService(service) } }
             }
 
             // Touchpad: ekranın tamamını dolduran tek büyük yüzey. Yönerge ilk dokunuşta kaybolur.
@@ -224,7 +91,7 @@ fun TouchpadScreen(
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                Box(modifier = Modifier.fillMaxSize().then(touchpad), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.fillMaxSize().touchpad(gestures) { hintVisible = false }, contentAlignment = Alignment.Center) {
                     if (hintVisible) {
                         Text(
                             "Tek parmak: imleç\ndokun: tık, iki kez dokun: çift tık\n" +
@@ -250,14 +117,14 @@ fun TouchpadScreen(
 
             // Medya: oynat/duraklat tek dolu düğme; oynatma ve ses grupları eşit genişlikte.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                PadButton("⏮", Modifier.weight(1f)) { onMedia(MediaKey.PREVIOUS) }
-                PadButton("⏯", Modifier.weight(1.4f), primary = true) { onMedia(MediaKey.PLAY_PAUSE) }
-                PadButton("⏭", Modifier.weight(1f)) { onMedia(MediaKey.NEXT) }
+                PadButton("⏮", Modifier.weight(1f)) { controller.sendMedia(MediaKey.PREVIOUS) }
+                PadButton("⏯", Modifier.weight(1.4f), primary = true) { controller.sendMedia(MediaKey.PLAY_PAUSE) }
+                PadButton("⏭", Modifier.weight(1f)) { controller.sendMedia(MediaKey.NEXT) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                PadButton("Ses −", Modifier.weight(1f)) { onMedia(MediaKey.VOLUME_DOWN) }
-                PadButton("Sessiz", Modifier.weight(1f)) { onMedia(MediaKey.MUTE) }
-                PadButton("Ses +", Modifier.weight(1f)) { onMedia(MediaKey.VOLUME_UP) }
+                PadButton("Ses −", Modifier.weight(1f)) { controller.sendMedia(MediaKey.VOLUME_DOWN) }
+                PadButton("Sessiz", Modifier.weight(1f)) { controller.sendMedia(MediaKey.MUTE) }
+                PadButton("Ses +", Modifier.weight(1f)) { controller.sendMedia(MediaKey.VOLUME_UP) }
             }
 
             OutlinedButton(
@@ -266,8 +133,12 @@ fun TouchpadScreen(
             ) { Text(if (keyboardOpen) "Klavyeyi kapat" else "Klavye") }
 
             if (keyboardOpen) {
-                RemoteTextInput(onText = stickyText, onKey = stickyKey, modifier = Modifier.fillMaxWidth())
-                ShortcutBar(sticky, session.peer.platform, onShortcut)
+                RemoteTextInput(
+                    onText = { sticky.sendText(it, controller::sendText, controller::sendShortcut) },
+                    onKey = { sticky.sendKey(it, controller::sendKey, controller::sendShortcut) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                ShortcutBar(sticky, session.peer.platform, controller::sendShortcut)
             }
         }
     }
@@ -281,14 +152,4 @@ private fun PadButton(label: String, modifier: Modifier, primary: Boolean = fals
     } else {
         OutlinedButton(onClick = onClick, modifier = modifier.height(52.dp)) { Text(label, style = MaterialTheme.typography.titleMedium) }
     }
-}
-
-private fun List<PointerInputChange>.centroid(): Offset {
-    var x = 0f
-    var y = 0f
-    for (change in this) {
-        x += change.position.x
-        y += change.position.y
-    }
-    return Offset(x / size, y / size)
 }

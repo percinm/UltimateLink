@@ -5,7 +5,9 @@ import io.ktor.network.sockets.*
 import io.ktor.utils.io.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -72,15 +74,24 @@ class ControlConnection(
 
     suspend fun send(message: Message) {
         writeLock.withLock {
-            val plain = encode(message)
-            val body = crypto?.encrypt(plain) ?: plain
-            val header = ByteArray(4)
-            header.putInt(0, body.size)
-            output.writeFully(header)
-            output.writeFully(body)
-            output.flush()
-            sentBytes += header.size + body.size
+            try {
+                write(message)
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive() // Çağıran iptal edilmediyse bağlantı yerelden kapatılmıştır.
+                throw IllegalStateException("Bağlantı kapandı", e)
+            }
         }
+    }
+
+    private suspend fun write(message: Message) {
+        val plain = encode(message)
+        val body = crypto?.encrypt(plain) ?: plain
+        val header = ByteArray(4)
+        header.putInt(0, body.size)
+        output.writeFully(header)
+        output.writeFully(body)
+        output.flush()
+        sentBytes += header.size + body.size
     }
 
     /** Bağlantı karşı taraftan kapatılırsa `null` döner. Bozuk paket istisna fırlatır. */
@@ -109,7 +120,9 @@ class ControlConnection(
     private suspend fun readOrNull(count: Int): ByteArray? = try {
         input.readByteArray(count)
     } catch (e: CancellationException) {
-        throw e
+        // Bağlantıyı bu taraf kapatınca ktor da CancellationException fırlatır: çağıran iptal edilmediyse kapanmadır.
+        currentCoroutineContext().ensureActive()
+        null
     } catch (e: Throwable) {
         null
     }

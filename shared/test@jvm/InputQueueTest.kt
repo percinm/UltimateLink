@@ -7,8 +7,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class InputQueueTest {
-    private fun consumed(vararg messages: Message): List<Message> = runBlocking {
-        val queue = Channel<Message>(Channel.UNLIMITED)
+    private fun consumed(vararg messages: RemoteInput): List<RemoteInput> = runBlocking {
+        val queue = Channel<RemoteInput>(Channel.UNLIMITED)
         messages.forEach { queue.trySend(it) }
         queue.close()
         buildList { consumeInput(queue) { add(it) } }

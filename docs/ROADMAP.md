@@ -91,6 +91,12 @@ Roller oturum bazında belirlenir.
 - **Performans:** masaüstü izleyicide kare başına daha az kopya ve yeniden oluşturma, fare hareketi ~125 Hz, JPEG yolunda kopyasız karşılaştırma ve bellek akışı, Windows medya tuşları JNA ile.
 - **Bilinen sınırlar:** belirteçler Windows/Android'de kullanıcıya özel ama şifresiz dosyada; UDP keşfi imzasız (sahte ad/kimlik duyurulabilir); pano eşitleme varsayılan açık.
 
+## Sadeleştirme turu
+- **Oturum kodu bölündü:** `AppController` yalnızca giriş noktasıdır; izleyici `ViewerSession.kt`, host `HostSession.kt`, izin kararı `HostApproval.kt`, ortak durum `SessionContext.kt`. Girdi mesajları `RemoteInput` arayüzünü uygular; host'ta ele alınmayan yeni tür derlenmez.
+- **Dokunma kodu ekrandan ayrıldı:** `RemotePointer.kt` (Kontrol modu), `TouchpadGestures.kt` (Görüntüsüz mod); ikisinin de testi var. `ViewerScreen.kt` ana ekrandan ayrıldı.
+- **Düzeltilen kopma hatası:** ktor, yerelden kapatılan soketi `CancellationException` ile bildirir. Bu iptal sanıldığından canlılık denetiminin kapattığı bağlantıda otomatik yeniden bağlanma sessizce duruyordu.
+- **Düzeltilen sürükleme hatası:** Compose'ta tüketilmiş değişimde `changedToUp()` hep `false` döner; dokunmatik izleyicide sürükleme bitince UP gitmiyor, sonraki dokunuş da kayboluyordu.
+
 ## Klavye kısayolları
 - `RemoteShortcutEvent` (Ctrl/Alt/Shift/Meta + tuş). Meta host'ta Win tuşudur (macOS host'ta Cmd); izleyicideki Cmd de Win olarak gider.
 - Masaüstü/harici klavye: uzak ekran odaktayken tuşlar host'a gider (Ctrl/Alt/Cmd kısayolları, F tuşları, harf/rakam, Türkçe karakterler metin olarak).

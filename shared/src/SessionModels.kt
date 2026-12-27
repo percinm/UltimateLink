@@ -41,9 +41,6 @@ class IncomingRequest(
 /** Yeniden bağlanma durumu: cihaz adı, kaçıncı deneme, toplam deneme. */
 class Reconnecting(val deviceName: String, val attempt: Int, val total: Int)
 
-/** Gelen isteğe verilen karar. */
-internal class UserDecision(val allowed: Boolean, val remember: Boolean, val reason: String? = null)
-
 /** Host'un gösterdiği PIN'in istemcide girilmesini bekleyen istek. [answer]: girilen PIN, vazgeçildiyse `null`. */
 class PinPrompt(
     val host: DeviceInfo,

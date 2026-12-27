@@ -34,11 +34,11 @@ Two instances cannot host on one machine: port 47821 (UDP and TCP) is fixed.
 `androidApp`, `desktopApp` and `iosApp` are thin shells; nearly everything is in `shared`. Source sets are flat Amper-style directories: `shared/src` (common), `shared/src@jvm`, `shared/src@android`, `shared/src@ios`, plus `shared/src@jvmAndAndroid` for `java.*` code common to desktop and Android.
 
 ### Controller
-`AppController` is the single entry point for networking and sessions, exposing `StateFlow`s that the UI renders. `AppRuntime` owns its lifetime separately from the UI so that on Android `HostService` can keep it hosting in the background. The two halves of a session are:
-- `runViewerSession()`: the outgoing side, wrapped by `connect()`, which handles auto-reconnect.
-- `serve()`: the incoming (host) side, one call per accepted TCP connection.
+`AppController` is the single entry point for networking and sessions, exposing `StateFlow`s that the UI renders. `AppRuntime` owns its lifetime separately from the UI so that on Android `HostService` can keep it hosting in the background. The two halves of a session each have a single-use class, and share `SessionContext` (status line, app scope, the session slot):
+- `ViewerSession`: the outgoing side, wrapped by `AppController.connect()`, which handles auto-reconnect. What the UI shows lives in `ViewerState`.
+- `HostSession`: the incoming side, one per accepted TCP connection (`AppController.serve()`). `HostApproval` decides who gets in (stored trust or PIN).
 
-Only one session is active at a time; claim it with `_session.compareAndSet(null, …)`.
+Only one session is active at a time; claim it with `SessionContext.claim()`.
 
 ### Connection flow
 1. `net/Discovery.kt`: discovery runs in rounds (at startup and on refresh), using UDP broadcast plus a TCP subnet scan as fallback. It does not broadcast continuously. The scan probes with a real `Hello`, so hosts see connections that stop before key exchange.
@@ -61,11 +61,11 @@ There are two mechanisms:
 - Nullable hooks on `PlatformUi`, `HostPermissions` and `ClipboardBridge`, assigned by the shells (`MainActivity`, `HostService`, the `install()` calls in desktop `main.kt`). An unset hook means the feature is hidden or skipped.
 
 ### Adding a remote input message
-Define a `@Serializable @SerialName` type in `protocol/Protocol.kt`, add a `send*` method on `AppController`, handle it in `serve()` (both the enqueue branch and `handleInput`), and add an `InputInjector` method with a default so platforms without support still compile.
+Define a `@Serializable @SerialName` type implementing `RemoteInput` in `protocol/Protocol.kt`, add a `send*` method on `AppController`, handle it in `HostSession.applyInput` (the `when` is exhaustive, so it will not compile until you do), and add an `InputInjector` method with a default so platforms without support still compile.
 
 ## Invariants
 
-- The host enforces authorization. Apply all remote input through `applyInput` in `serve()`, which checks `SessionMode.allowsInput`; never rely on the viewer.
+- The host enforces authorization. Apply all remote input through `HostSession.applyInput`, which checks `SessionMode.allowsInput`; never rely on the viewer.
 - Do not create capturers, injectors or OS permission prompts before the PIN/trust check succeeds.
 - Viewers send only enum IDs for things to open (`RemoteService`), never URLs or commands.
 - Trust levels are ordered CONTROL > INPUT_ONLY > VIEW (`SessionMode.trustRank`, which is not the enum order).
@@ -73,6 +73,7 @@ Define a `@Serializable @SerialName` type in `protocol/Protocol.kt`, add a `send
 - Sanitize peer-supplied `DeviceInfo` with `sanitizedOrNull()` before using it.
 - Packets sent to a host are capped at 256 KB (`HOST_MAX_PACKET`).
 - Rethrow `CancellationException` before any `catch (e: Throwable)` in suspend code.
+- ktor reports a locally closed socket as `CancellationException`; `ControlConnection` turns that into `null` (receive) or an ordinary error (send) so a closed connection is not mistaken for cancellation.
 - Send input events and signalling through a single queue per session; order matters (DOWN before UP, offer before ICE). The host applies input from its own queue (`InputQueue.kt`), which may merge only adjacent events.
 - JVM bytecode is pinned to release 21 in both `shared` and `desktopApp`.
 

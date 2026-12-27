@@ -89,6 +89,13 @@ fun DeviceInfo.sanitizedOrNull(): DeviceInfo? {
 @Serializable
 sealed interface Message
 
+/**
+ * İzleyicinin host'a uygulatmak istediği girdi. Host bunların hepsini tek kuyruktan ve yetki denetiminden geçirir;
+ * yeni bir tür eklenince host tarafındaki `when` onu ele alana kadar derlenmez.
+ */
+@Serializable
+sealed interface RemoteInput : Message
+
 @Serializable
 @SerialName("hello")
 data class Hello(
@@ -226,7 +233,7 @@ data class RemotePointerEvent(
     val y: Float,
     val button: PointerButton = PointerButton.LEFT,
     val scrollY: Float = 0f,
-) : Message
+) : RemoteInput
 
 enum class SpecialKey {
     ENTER, BACKSPACE, DELETE, TAB, ESCAPE,
@@ -241,17 +248,17 @@ enum class SpecialKey {
  */
 @Serializable
 @SerialName("text")
-data class RemoteTextEvent(val text: String) : Message
+data class RemoteTextEvent(val text: String) : RemoteInput
 
 /** İzleyiciden host'a tek bir özel tuş basışı (bas + bırak). Yalnızca KONTROL oturumunda uygulanır. */
 @Serializable
 @SerialName("key")
-data class RemoteKeyEvent(val key: SpecialKey) : Message
+data class RemoteKeyEvent(val key: SpecialKey) : RemoteInput
 
 /** İki yönlü otomatik pano eşitleme (yalnızca metin, yalnızca girdiye izinli oturumlarda). */
 @Serializable
 @SerialName("clipboard")
-data class ClipboardEvent(val text: String) : Message
+data class ClipboardEvent(val text: String) : RemoteInput
 
 /** Kısayollarda kullanılabilen tuşlar. Harfler/rakamlar fiziksel tuşu anlatır (host'un klavye düzenine göre yazar). */
 enum class ShortcutKey {
@@ -279,7 +286,7 @@ data class RemoteShortcutEvent(
     val alt: Boolean = false,
     val shift: Boolean = false,
     val meta: Boolean = false,
-) : Message
+) : RemoteInput
 
 /**
  * Fiziksel klavyede bir tuşun basılması ([down]) ya da bırakılması. Basılı tutulurken izleyicinin klavyesi basışı yineler;
@@ -287,7 +294,7 @@ data class RemoteShortcutEvent(
  */
 @Serializable
 @SerialName("key_hold")
-data class RemoteKeyHoldEvent(val key: ShortcutKey, val down: Boolean, val shift: Boolean = false) : Message
+data class RemoteKeyHoldEvent(val key: ShortcutKey, val down: Boolean, val shift: Boolean = false) : RemoteInput
 
 /**
  * Görüntüsüz mod (touchpad): göreli fare hareketi, [dx]/[dy] host ekran pikseli cinsindendir
@@ -295,24 +302,24 @@ data class RemoteKeyHoldEvent(val key: ShortcutKey, val down: Boolean, val shift
  */
 @Serializable
 @SerialName("move")
-data class RemoteMoveEvent(val dx: Float, val dy: Float) : Message
+data class RemoteMoveEvent(val dx: Float, val dy: Float) : RemoteInput
 
 /** Görüntüsüz mod: imlecin bulunduğu yerde fare düğmesi bas/bırak ([PointerAction.DOWN] / [PointerAction.UP]). */
 @Serializable
 @SerialName("button")
-data class RemoteButtonEvent(val action: PointerAction, val button: PointerButton = PointerButton.LEFT) : Message
+data class RemoteButtonEvent(val action: PointerAction, val button: PointerButton = PointerButton.LEFT) : RemoteInput
 
 /** Görüntüsüz mod: tekerlek. [amount] fare tekerleği çentiği cinsinden; pozitif = aşağı. Kesirli olabilir. */
 @Serializable
 @SerialName("scroll")
-data class RemoteScrollEvent(val amount: Float) : Message
+data class RemoteScrollEvent(val amount: Float) : RemoteInput
 
 enum class MediaKey { PLAY_PAUSE, NEXT, PREVIOUS, STOP, VOLUME_UP, VOLUME_DOWN, MUTE }
 
 /** Medya/ses tuşu (bas + bırak). Yalnızca [SessionMode.allowsInput] oturumlarında uygulanır. */
 @Serializable
 @SerialName("media")
-data class RemoteMediaEvent(val key: MediaKey) : Message
+data class RemoteMediaEvent(val key: MediaKey) : RemoteInput
 
 /**
  * Host'ta açılabilen hazır hizmetler. İstemci yalnızca bu kimliği gönderir; hangi uygulamanın ya da adresin
@@ -332,14 +339,14 @@ enum class RemoteService(val label: String) {
 /** Hizmeti aç. Yalnızca [SessionMode.allowsInput] oturumlarında uygulanır. */
 @Serializable
 @SerialName("open-service")
-data class RemoteOpenServiceEvent(val service: RemoteService) : Message
+data class RemoteOpenServiceEvent(val service: RemoteService) : RemoteInput
 
 /** [VIDEO]: oynatıcının tam ekranı (F tuşu: Netflix, YouTube vb.). [WINDOW]: pencerenin tam ekranı (macOS Ctrl+Cmd+F, diğerleri F11). */
 enum class FullscreenKind { VIDEO, WINDOW }
 
 @Serializable
 @SerialName("fullscreen")
-data class RemoteFullscreenEvent(val kind: FullscreenKind) : Message
+data class RemoteFullscreenEvent(val kind: FullscreenKind) : RemoteInput
 
 val ProtocolJson: Json = Json {
     ignoreUnknownKeys = true
