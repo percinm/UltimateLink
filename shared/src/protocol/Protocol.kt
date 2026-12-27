@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /** Protokol sürümü. Uyumsuz sürümler el sıkışmada reddedilir. */
-const val PROTOCOL_VERSION = 3
+const val PROTOCOL_VERSION = 4
 
 /** Hem UDP keşif hem TCP kontrol kanalı için varsayılan port. */
 const val DEFAULT_PORT = 47821
@@ -107,15 +107,20 @@ data class Hello(
 @SerialName("key_exchange")
 data class KeyExchange(val publicKey: String) : Message
 
-/** Host → istemci: bu isteği kabul etmek için host ekranındaki PIN'i gir. [attemptsLeft] kalan deneme hakkı. */
+/** Host → istemci: host ekranındaki PIN'i gir. Yanlış denemeden sonra yeniden gelir ve host yeni bir PIN gösterir. [attemptsLeft] kalan deneme hakkı. */
 @Serializable
 @SerialName("pin_required")
 data class PinRequired(val attemptsLeft: Int) : Message
 
-/** İstemci → host: HMAC(PIN, kanal bağlama değeri). PIN'in kendisi gönderilmez. */
+/** İki yönlü: PIN'in [round] numaralı rakamı için taahhüt (bkz. `PinExchange`). Rakamı açığa çıkarmaz. */
 @Serializable
-@SerialName("pin_answer")
-data class PinAnswer(val proof: String) : Message
+@SerialName("pin_commit")
+data class PinCommit(val round: Int, val commitment: String) : Message
+
+/** İki yönlü: [PinCommit] taahhüdünü açan rastgele değer; karşı taraf bununla rakamın aynı olduğunu doğrular. */
+@Serializable
+@SerialName("pin_reveal")
+data class PinReveal(val round: Int, val nonce: String) : Message
 
 @Serializable
 @SerialName("session_request")
@@ -138,7 +143,16 @@ data class SessionResponse(
     val webrtc: Boolean = false,
     /** Kullanıcı "bu cihazı hatırla" dediyse host'un istemciye verdiği gizli belirteç; istemci saklar. */
     val trustToken: String? = null,
+    /** Host [StreamQualityEvent] tanıyor. Eski sürüm tanımadığı mesajda bağlantıyı kapattığından yalnızca `true` ise gönderilir. */
+    val liveQuality: Boolean = false,
+    /** Host [RemoteKeyHoldEvent] tanıyor ve tuşu basılı tutabiliyor; `false` ise her basış [RemoteShortcutEvent] olarak gider. */
+    val heldKeys: Boolean = false,
 ) : Message
+
+/** İzleyiciden host'a: açık oturumun görüntü kalitesi profilini (`StreamQuality.id`) değiştir. */
+@Serializable
+@SerialName("stream_quality")
+data class StreamQualityEvent(val quality: String) : Message
 
 @Serializable
 @SerialName("ping")
@@ -266,6 +280,14 @@ data class RemoteShortcutEvent(
     val shift: Boolean = false,
     val meta: Boolean = false,
 ) : Message
+
+/**
+ * Fiziksel klavyede bir tuşun basılması ([down]) ya da bırakılması. Basılı tutulurken izleyicinin klavyesi basışı yineler;
+ * her yineleme yeniden [down] olarak gelir. [shift]: Shift de basılı. Yalnızca KONTROL oturumunda uygulanır.
+ */
+@Serializable
+@SerialName("key_hold")
+data class RemoteKeyHoldEvent(val key: ShortcutKey, val down: Boolean, val shift: Boolean = false) : Message
 
 /**
  * Görüntüsüz mod (touchpad): göreli fare hareketi, [dx]/[dy] host ekran pikseli cinsindendir

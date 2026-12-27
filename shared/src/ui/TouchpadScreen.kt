@@ -14,6 +14,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import org.percin.ultimatelink.ActiveSession
 import org.percin.ultimatelink.protocol.*
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -62,24 +63,14 @@ fun TouchpadScreen(
     val latestSensitivity by rememberUpdatedState(sensitivity)
     var keyboardOpen by remember { mutableStateOf(false) }
     val sticky = remember { StickyModifiers() }
-    val stickyKey: (SpecialKey) -> Unit = { key ->
-        if (sticky.any) {
-            onShortcut(sticky.make(key.toShortcutKey()))
-            sticky.clear()
-        } else {
-            onKey(key)
-        }
-    }
-    val stickyText: (String) -> Unit = { text ->
-        val direct = text.singleOrNull()?.let(::charToShortcutKey)
-        if (sticky.any && direct != null) {
-            onShortcut(sticky.make(direct))
-            sticky.clear()
-        } else {
-            onText(text)
-        }
-    }
+    val stickyKey: (SpecialKey) -> Unit = { sticky.sendKey(it, onKey, onShortcut) }
+    val stickyText: (String) -> Unit = { sticky.sendText(it, onText, onShortcut) }
     var hintVisible by remember { mutableStateOf(true) }
+
+    fun click(button: PointerButton) {
+        latestButton(PointerAction.DOWN, button)
+        latestButton(PointerAction.UP, button)
+    }
 
     val touchpad = Modifier.pointerInput(Unit) {
         var lastTapUpAt = Long.MIN_VALUE / 2
@@ -114,8 +105,7 @@ fun TouchpadScreen(
                 if (event == null) {
                     longPressed = true
                     lastTapUpAt = Long.MIN_VALUE / 2
-                    latestButton(PointerAction.DOWN, PointerButton.RIGHT)
-                    latestButton(PointerAction.UP, PointerButton.RIGHT)
+                    click(PointerButton.RIGHT)
                     continue
                 }
                 if (longPressed) {
@@ -140,7 +130,7 @@ fun TouchpadScreen(
                     // Doğal kaydırma: parmak yukarı → içerik yukarı (tekerlek aşağı).
                     scrollPx -= delta.y
                     val step = SCROLL_DP_PER_NOTCH * density
-                    if (kotlin.math.abs(scrollPx) >= step) {
+                    if (abs(scrollPx) >= step) {
                         latestScroll(scrollPx / step)
                         scrollPx = 0f
                     }
@@ -169,13 +159,11 @@ fun TouchpadScreen(
                     lastTapUpAt = Long.MIN_VALUE / 2
                 }
                 maxPointers == 1 && travel <= slop && duration <= TAP_MAX_MS -> {
-                    latestButton(PointerAction.DOWN, PointerButton.LEFT)
-                    latestButton(PointerAction.UP, PointerButton.LEFT)
+                    click(PointerButton.LEFT)
                     lastTapUpAt = lastAt
                 }
                 maxPointers == 2 && travel <= slop * 2 && duration <= TAP_MAX_MS -> {
-                    latestButton(PointerAction.DOWN, PointerButton.RIGHT)
-                    latestButton(PointerAction.UP, PointerButton.RIGHT)
+                    click(PointerButton.RIGHT)
                 }
             }
         }
@@ -184,130 +172,104 @@ fun TouchpadScreen(
     // Tüm sayfa kaydırılabilir: yatay ya da küçük ekranda alttaki düğmelere ulaşılabilsin. Touchpad yüzeyi hareketleri
     // tükettiği için üstünde sürüklemek sayfayı kaydırmaz.
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-    val padHeight = (maxHeight - 320.dp).coerceAtLeast(220.dp)
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .safeContentPadding()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        // Üst çubuk: kime bağlı olduğun ve tek bir kırmızı düğme (bağlantıyı kes).
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        val padHeight = (maxHeight - 320.dp).coerceAtLeast(220.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeContentPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(session.peer.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                Text(
-                    "${session.mode.label} kontrol",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            // Üst çubuk: kime bağlı olduğun ve tek bir kırmızı düğme (bağlantıyı kes).
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(session.peer.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                    HintText("${session.mode.label} kontrol")
+                }
+                DisconnectButton("Kes", onDisconnect, PaddingValues(horizontal = 16.dp, vertical = 6.dp))
             }
-            Button(
-                onClick = onDisconnect,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            ) { Text("Kes") }
-        }
 
-        notice?.let {
-            Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.errorContainer) {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                )
+            notice?.let { MessageBar(it, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer) }
+
+            // Tuşlar (Esc, yön, Enter...) nadiren gerekir: touchpad'in üstünde, kaydırılabilir tek ince satır.
+            ScrollingRow {
+                KeyButton("Tam ekran") { onFullscreen(FullscreenKind.VIDEO) }
+                KeyButton("Pencere tam ekran") { onFullscreen(FullscreenKind.WINDOW) }
+                KeyButton("Esc") { onKey(SpecialKey.ESCAPE) }
+                KeyButton("←") { onKey(SpecialKey.LEFT) }
+                KeyButton("↑") { onKey(SpecialKey.UP) }
+                KeyButton("↓") { onKey(SpecialKey.DOWN) }
+                KeyButton("→") { onKey(SpecialKey.RIGHT) }
+                KeyButton("⏎") { onKey(SpecialKey.ENTER) }
+                KeyButton("Boşluk") { onKey(SpecialKey.SPACE) }
+                KeyButton("⌫") { onKey(SpecialKey.BACKSPACE) }
+                KeyButton("Tab") { onKey(SpecialKey.TAB) }
             }
-        }
 
-        // Tuşlar (Esc, yön, Enter...) nadiren gerekir: touchpad'in üstünde, kaydırılabilir tek ince satır.
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            KeyButton("Tam ekran") { onFullscreen(FullscreenKind.VIDEO) }
-            KeyButton("Pencere tam ekran") { onFullscreen(FullscreenKind.WINDOW) }
-            KeyButton("Esc") { onKey(SpecialKey.ESCAPE) }
-            KeyButton("←") { onKey(SpecialKey.LEFT) }
-            KeyButton("↑") { onKey(SpecialKey.UP) }
-            KeyButton("↓") { onKey(SpecialKey.DOWN) }
-            KeyButton("→") { onKey(SpecialKey.RIGHT) }
-            KeyButton("⏎") { onKey(SpecialKey.ENTER) }
-            KeyButton("Boşluk") { onKey(SpecialKey.SPACE) }
-            KeyButton("⌫") { onKey(SpecialKey.BACKSPACE) }
-            KeyButton("Tab") { onKey(SpecialKey.TAB) }
-        }
+            // Hazır hizmetler: host'ta uygulama varsa o, yoksa site açılır.
+            ScrollingRow {
+                RemoteService.entries.forEach { service -> KeyButton(service.label) { onService(service) } }
+            }
 
-        // Hazır hizmetler: host'ta uygulama varsa o, yoksa site açılır.
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            RemoteService.entries.forEach { service -> KeyButton(service.label) { onService(service) } }
-        }
-
-        // Touchpad: ekranın tamamını dolduran tek büyük yüzey. Yönerge ilk dokunuşta kaybolur.
-        Surface(
-            modifier = Modifier.fillMaxWidth().height(padHeight),
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Box(modifier = Modifier.fillMaxSize().then(touchpad), contentAlignment = Alignment.Center) {
-                if (hintVisible) {
-                    Text(
-                        "Tek parmak: imleç\ndokun: tık, iki kez dokun: çift tık\n" +
-                            "dokun, bırak, tekrar bas ve sürükle: sürükle-bırak\n" +
-                            "uzun bas ya da iki parmakla dokun: sağ tık, iki parmakla kaydır: tekerlek",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(24.dp),
-                    )
+            // Touchpad: ekranın tamamını dolduran tek büyük yüzey. Yönerge ilk dokunuşta kaybolur.
+            Surface(
+                modifier = Modifier.fillMaxWidth().height(padHeight),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Box(modifier = Modifier.fillMaxSize().then(touchpad), contentAlignment = Alignment.Center) {
+                    if (hintVisible) {
+                        Text(
+                            "Tek parmak: imleç\ndokun: tık, iki kez dokun: çift tık\n" +
+                                "dokun, bırak, tekrar bas ve sürükle: sürükle-bırak\n" +
+                                "uzun bas ya da iki parmakla dokun: sağ tık, iki parmakla kaydır: tekerlek",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(24.dp),
+                        )
+                    }
                 }
             }
-        }
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("İmleç hızı", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Slider(
-                value = sensitivity,
-                onValueChange = { sensitivity = it },
-                valueRange = 0.4f..3f,
-                modifier = Modifier.weight(1f),
-            )
-        }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HintText("İmleç hızı")
+                Slider(
+                    value = sensitivity,
+                    onValueChange = { sensitivity = it },
+                    valueRange = 0.4f..3f,
+                    modifier = Modifier.weight(1f),
+                )
+            }
 
-        // Medya: oynat/duraklat tek dolu düğme; oynatma ve ses grupları eşit genişlikte.
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            PadButton("⏮", Modifier.weight(1f)) { onMedia(MediaKey.PREVIOUS) }
-            PadButton("⏯", Modifier.weight(1.4f), primary = true) { onMedia(MediaKey.PLAY_PAUSE) }
-            PadButton("⏭", Modifier.weight(1f)) { onMedia(MediaKey.NEXT) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            PadButton("Ses −", Modifier.weight(1f)) { onMedia(MediaKey.VOLUME_DOWN) }
-            PadButton("Sessiz", Modifier.weight(1f)) { onMedia(MediaKey.MUTE) }
-            PadButton("Ses +", Modifier.weight(1f)) { onMedia(MediaKey.VOLUME_UP) }
-        }
+            // Medya: oynat/duraklat tek dolu düğme; oynatma ve ses grupları eşit genişlikte.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                PadButton("⏮", Modifier.weight(1f)) { onMedia(MediaKey.PREVIOUS) }
+                PadButton("⏯", Modifier.weight(1.4f), primary = true) { onMedia(MediaKey.PLAY_PAUSE) }
+                PadButton("⏭", Modifier.weight(1f)) { onMedia(MediaKey.NEXT) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                PadButton("Ses −", Modifier.weight(1f)) { onMedia(MediaKey.VOLUME_DOWN) }
+                PadButton("Sessiz", Modifier.weight(1f)) { onMedia(MediaKey.MUTE) }
+                PadButton("Ses +", Modifier.weight(1f)) { onMedia(MediaKey.VOLUME_UP) }
+            }
 
-        OutlinedButton(
-            onClick = { keyboardOpen = !keyboardOpen },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (keyboardOpen) "Klavyeyi kapat" else "Klavye") }
+            OutlinedButton(
+                onClick = { keyboardOpen = !keyboardOpen },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (keyboardOpen) "Klavyeyi kapat" else "Klavye") }
 
-        if (keyboardOpen) {
-            RemoteTextInput(onText = stickyText, onKey = stickyKey, modifier = Modifier.fillMaxWidth())
-            ShortcutBar(sticky, session.peer.platform, onShortcut)
+            if (keyboardOpen) {
+                RemoteTextInput(onText = stickyText, onKey = stickyKey, modifier = Modifier.fillMaxWidth())
+                ShortcutBar(sticky, session.peer.platform, onShortcut)
+            }
         }
-    }
     }
 }
 

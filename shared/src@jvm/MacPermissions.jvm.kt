@@ -39,8 +39,6 @@ internal interface CoreFoundationLib : Library {
  * JNA yüklenemezse durum, imleci 1 piksel oynatma denemesiyle tahmin edilir. Diğer sistemlerde hiçbir şey bağlanmaz.
  */
 object MacPermissions {
-    private val isMac = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
-
     private val appServices: AppServicesLib? by lazy {
         runCatching { Native.load("ApplicationServices", AppServicesLib::class.java) }.getOrNull()
     }
@@ -53,7 +51,7 @@ object MacPermissions {
 
     /** Masaüstü kabuğu (main) başlangıçta bir kez çağırır. */
     fun install() {
-        if (!isMac) return
+        if (!HostOs.isMac) return
         PlatformUi.openAccessibilitySettings = {
             open("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
         }

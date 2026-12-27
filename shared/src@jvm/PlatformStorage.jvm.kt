@@ -5,7 +5,7 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
-import java.util.*
+import java.util.Properties
 
 actual object PlatformStorage {
     private val file = File(System.getProperty("user.home"), ".ultimatelink/settings.properties")
@@ -27,7 +27,7 @@ actual object PlatformStorage {
 
     actual fun nowMillis(): Long = System.currentTimeMillis()
 
-    actual fun newToken(): String = (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "")
+    actual fun newToken(): String = randomToken()
 
     /**
      * Güven belirteçleri burada durur: dizin ve dosya baştan yalnızca bu kullanıcıya açık oluşturulur

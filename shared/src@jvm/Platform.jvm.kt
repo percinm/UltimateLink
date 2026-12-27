@@ -7,12 +7,10 @@ import java.net.NetworkInterface
 import java.util.*
 
 actual fun localDeviceDescriptor(): LocalDeviceDescriptor {
-    val os = System.getProperty("os.name").orEmpty().lowercase()
-    // "darwin" içinde "win" geçtiği için macOS önce kontrol edilir.
     val platform = when {
-        "mac" in os || "darwin" in os -> DevicePlatform.MACOS
-        "win" in os -> DevicePlatform.WINDOWS
-        "nux" in os || "nix" in os -> DevicePlatform.LINUX
+        HostOs.isMac -> DevicePlatform.MACOS
+        HostOs.isWindows -> DevicePlatform.WINDOWS
+        HostOs.isLinux -> DevicePlatform.LINUX
         else -> DevicePlatform.UNKNOWN
     }
     val host = System.getenv("COMPUTERNAME")
@@ -21,29 +19,7 @@ actual fun localDeviceDescriptor(): LocalDeviceDescriptor {
     return LocalDeviceDescriptor(name = host?.takeIf { it.isNotBlank() } ?: "Masaüstü", platform = platform)
 }
 
-actual fun localNetworks(): List<LocalNetwork> {
-    val interfaces = try {
-        NetworkInterface.getNetworkInterfaces()
-    } catch (e: Exception) {
-        null
-    } ?: return emptyList()
-
-    val result = mutableListOf<LocalNetwork>()
-    for (nif in Collections.list(interfaces)) {
-        try {
-            if (!nif.isUp || nif.isLoopback) continue
-            for (ia in nif.interfaceAddresses) {
-                val addr = ia.address
-                if (addr is Inet4Address && !addr.isLinkLocalAddress && !addr.isLoopbackAddress) {
-                    result += LocalNetwork(addr.hostAddress.orEmpty(), ia.networkPrefixLength.toInt())
-                }
-            }
-        } catch (e: Exception) {
-            // Bu arayüz okunamadı; diğerlerine devam et.
-        }
-    }
-    return result.distinct()
-}
+actual fun localNetworks(): List<LocalNetwork> = javaNetworks()
 
 actual fun localMacAddresses(): List<String> {
     val interfaces = runCatching { NetworkInterface.getNetworkInterfaces() }.getOrNull() ?: return emptyList()

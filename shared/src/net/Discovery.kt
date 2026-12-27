@@ -10,9 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
-import org.percin.ultimatelink.LocalNetwork
+import org.percin.ultimatelink.describe
 import org.percin.ultimatelink.localNetworks
 import org.percin.ultimatelink.protocol.DeviceInfo
 import org.percin.ultimatelink.protocol.Hello
@@ -35,7 +34,6 @@ data class DiscoveredDevice(
 /** Ekranda gösterilen keşif tanılaması. */
 data class DiscoveryStats(
     val networks: List<String> = emptyList(),
-    val targets: List<String> = emptyList(),
     val sent: Int = 0,
     val received: Int = 0,
     val ownPackets: Int = 0,
@@ -66,7 +64,7 @@ data class DiscoveryStats(
  *    kontrol portuna bağlanıp Hello alışverişi yaparak cihazları bulur.
  *
  * Tur bitince, o turda görülmeyen cihazlar listeden düşer.
-
+ *
  * Kendi paketlerimiz `id` ile süzülür (kendini keşfetme hatası).
  */
 class UdpDiscovery(
@@ -109,7 +107,7 @@ class UdpDiscovery(
             throw e
         } catch (e: Throwable) {
             // UDP portu alınamazsa yalnızca TCP taraması devam eder.
-            setError("UDP bağlanamadı: ${e.message ?: e::class.simpleName}")
+            setError("UDP bağlanamadı: ${e.describe()}")
             null
         }
         try {
@@ -145,26 +143,23 @@ class UdpDiscovery(
     private suspend fun announceBurst(socket: BoundDatagramSocket) {
         val payload = ProtocolJson.encodeToString(DeviceInfo.serializer(), self).encodeToByteArray()
         repeat(BURST) { index ->
-            val networks: List<LocalNetwork> = localNetworks().filter { it.address.isNotEmpty() }
-            val targets = (networks.flatMap { broadcastTargets(it) } + "255.255.255.255").distinct()
+            val networks = localNetworks().filter { it.address.isNotEmpty() }
+            val targets = allBroadcastTargets(networks)
             var sentNow = 0
             var error: String? = null
             for (target in targets) {
                 try {
-                    val buffer = Buffer()
-                    buffer.write(payload)
-                    socket.send(Datagram(buffer, InetSocketAddress(target, port)))
+                    socket.sendBytes(payload, InetSocketAddress(target, port))
                     sentNow++
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    error = "$target: ${e.message ?: e::class.simpleName}"
+                    error = "$target: ${e.describe()}"
                 }
             }
             _stats.update {
                 it.copy(
                     networks = networks.map { n -> "${n.address}/${n.prefixLength}" },
-                    targets = targets,
                     sent = it.sent + sentNow,
                     // Bazı hedefler başarısız olsa da en az biri gittiyse bunu hata olarak gösterme.
                     lastError = if (sentNow == 0) (error ?: it.lastError) else it.lastError,
@@ -187,8 +182,7 @@ class UdpDiscovery(
                     if (!isReply) replyTo(socket, datagram.address, text)
                     continue
                 }
-                val info = runCatching { ProtocolJson.decodeFromString(DeviceInfo.serializer(), text) }
-                    .getOrNull()?.sanitizedOrNull() ?: continue
+                val info = decodeDevice(text) ?: continue
                 if (info.id == self.id) {
                     _stats.update { it.copy(ownPackets = it.ownPackets + 1) }
                     continue
@@ -199,18 +193,20 @@ class UdpDiscovery(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                setError("UDP alma: ${e.message ?: e::class.simpleName}")
+                setError("UDP alma: ${e.describe()}")
                 delay(500.milliseconds)
             }
         }
     }
 
+    private fun decodeDevice(text: String): DeviceInfo? =
+        runCatching { ProtocolJson.decodeFromString(DeviceInfo.serializer(), text) }.getOrNull()?.sanitizedOrNull()
+
     private val lastReplyAt = HashMap<String, TimeMark>()
 
-    private suspend fun replyTo(socket: BoundDatagramSocket, address: io.ktor.network.sockets.SocketAddress, text: String) {
+    private suspend fun replyTo(socket: BoundDatagramSocket, address: SocketAddress, text: String) {
         try {
-            val info = runCatching { ProtocolJson.decodeFromString(DeviceInfo.serializer(), text) }
-                .getOrNull()?.sanitizedOrNull() ?: return
+            val info = decodeDevice(text) ?: return
             if (info.id == self.id) return
             val key = address.peerIp() ?: return
             val last = lastReplyAt[key]
@@ -218,9 +214,7 @@ class UdpDiscovery(
             if (lastReplyAt.size > 256) lastReplyAt.clear()
             lastReplyAt[key] = TimeSource.Monotonic.markNow()
             val payload = (REPLY_PREFIX + ProtocolJson.encodeToString(DeviceInfo.serializer(), self)).encodeToByteArray()
-            val buffer = Buffer()
-            buffer.write(payload)
-            socket.send(Datagram(buffer, address))
+            socket.sendBytes(payload, address)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {

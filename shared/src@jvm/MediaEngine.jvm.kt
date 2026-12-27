@@ -1,18 +1,21 @@
 package org.percin.ultimatelink
 
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import dev.onvoid.webrtc.*
 import dev.onvoid.webrtc.media.FourCC
+import dev.onvoid.webrtc.media.audio.AudioTrack
 import dev.onvoid.webrtc.media.video.VideoBufferConverter
 import dev.onvoid.webrtc.media.video.VideoDesktopSource
 import dev.onvoid.webrtc.media.video.VideoTrack
 import dev.onvoid.webrtc.media.video.VideoTrackSink
 import dev.onvoid.webrtc.media.video.desktop.ScreenCapturer
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
-import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import org.percin.ultimatelink.protocol.Message
 import org.percin.ultimatelink.protocol.RtcAnswer
@@ -124,7 +127,7 @@ private abstract class BasePeer(
         }
         MediaDiagnostics.report(
             if (result.isSuccess) {
-                "bit hızı ipucu uygulandı (${quality.startBitrateBps / 1_000_000}–${quality.maxBitrateBps / 1_000_000} Mbps)"
+                "bit hızı ipucu uygulandı (${quality.startMbps}–${quality.maxMbps} Mbps)"
             } else {
                 "bit hızı ipucu uygulanamadı: ${result.exceptionOrNull()?.javaClass?.simpleName}"
             },
@@ -222,7 +225,7 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
     private var videoSource: VideoDesktopSource? = null
     private var track: VideoTrack? = null
     private var audioTrack: AutoCloseable? = null
-    private var videoSender: Any? = null
+    private var tuning: SenderTuning? = null
 
     init {
         try {
@@ -248,9 +251,10 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
             videoSource = source
             val videoTrack = factory.createVideoTrack("screen", source)
             track = videoTrack
-            videoSender = pc.addTrack(videoTrack, listOf("ultimatelink"))
+            val sender = SenderTuning(pc.addTrack(videoTrack, listOf("ultimatelink")))
+            tuning = sender
             // Akışın kendi bit hızı üst sınırı: bağlantı kurulmadan yazılır (kütüphane saklar), bağlanınca yeniden uygulanır.
-            SenderTuning.report(videoSender, MediaTuning.quality, "kurulum")
+            sender.report(MediaTuning.quality, "kurulum")
             audioTrack = HostAudio.addTrack(factory, pc)
             MediaDiagnostics.report(
                 if (audioTrack != null) "video + ses parçası eklendi, teklif hazırlanıyor" else "video parçası eklendi, teklif hazırlanıyor",
@@ -287,7 +291,12 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
     override fun onConnected() {
         super.onConnected()
         applyBitrateHints()
-        SenderTuning.report(videoSender, MediaTuning.quality, "bağlandı")
+        tuning?.report(MediaTuning.quality, "bağlandı")
+    }
+
+    override fun applyQuality() {
+        applyBitrateHints()
+        tuning?.report(MediaTuning.quality, "oturum içinde")
     }
 
     override fun close() {
@@ -309,13 +318,13 @@ private class ViewerPeer(
     private val onFrame: (ImageBitmap, String) -> Unit,
     onState: (MediaState) -> Unit,
 ) : BasePeer(onSignal, onState, false) {
-    private val audioFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
-    private var remoteAudio: dev.onvoid.webrtc.media.audio.AudioTrack? = null
+    private val audioFlow = MutableStateFlow(false)
+    private var remoteAudio: AudioTrack? = null
 
     @Volatile
     private var audioEnabled = true
 
-    override val hasAudio: kotlinx.coroutines.flow.StateFlow<Boolean> get() = audioFlow
+    override val hasAudio: StateFlow<Boolean> get() = audioFlow
 
     override fun setAudioEnabled(enabled: Boolean) {
         audioEnabled = enabled
@@ -323,6 +332,10 @@ private class ViewerPeer(
     }
 
     private val converting = AtomicBoolean(false)
+
+    /** Yalnızca [converting] alınmışken kullanılır. */
+    @Volatile
+    private var pixels = ByteArray(0)
     private var framesInSecond = 0
     private var secondStart = System.nanoTime()
     private var fps = 0
@@ -337,11 +350,15 @@ private class ViewerPeer(
             val buffer = frame.buffer
             val width = buffer.width
             val height = buffer.height
-            val argb = ByteArray(width * height * 4)
+            // Dizi kareler arasında yeniden kullanılır: installPixels baytları kendi belleğine kopyalar.
+            if (pixels.size != width * height * 4) pixels = ByteArray(width * height * 4)
+            val argb = pixels
             VideoBufferConverter.convertFromI420(buffer, argb, FourCC.ARGB)
             // libyuv "ARGB" bellekte B,G,R,A sırasıdır = Skia BGRA_8888.
             val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
-            val image = Image.makeRaster(info, argb, width * 4)
+            val bitmap = Bitmap()
+            check(bitmap.installPixels(info, argb, width * 4)) { "piksel belleği ayrılamadı" }
+            bitmap.setImmutable()
             framesInSecond++
             val now = System.nanoTime()
             if (now - secondStart >= 1_000_000_000L) {
@@ -349,7 +366,7 @@ private class ViewerPeer(
                 framesInSecond = 0
                 secondStart = now
             }
-            onFrame(image.toComposeImageBitmap(), "WebRTC • ${width}×${height} • $fps kare/sn")
+            onFrame(bitmap.asComposeImageBitmap(), "WebRTC • ${width}×${height} • $fps kare/sn")
         } catch (e: Throwable) {
             if (!errorReported) {
                 errorReported = true
@@ -364,7 +381,7 @@ private class ViewerPeer(
         val received = transceiver.receiver.track
         MediaDiagnostics.report("parça alındı: ${received?.javaClass?.simpleName}")
         if (received is VideoTrack) received.addSink(sink)
-        if (received is dev.onvoid.webrtc.media.audio.AudioTrack) {
+        if (received is AudioTrack) {
             remoteAudio = received
             runCatching { received.isEnabled = audioEnabled }
             audioFlow.value = true

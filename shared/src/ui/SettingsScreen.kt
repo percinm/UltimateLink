@@ -1,9 +1,7 @@
 package org.percin.ultimatelink.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,6 +18,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import org.percin.ultimatelink.*
 import org.percin.ultimatelink.net.DiscoveryStats
+import org.percin.ultimatelink.net.ServerLog
 
 /** Ana ekranın sağ üstündeki ayarlar çarkı (elle çizilir; ikon paketi gerekmez). */
 @Composable
@@ -50,11 +49,7 @@ internal fun SettingsButton(onClick: () -> Unit) {
 
 @Composable
 private fun SettingsSection(title: String, content: @Composable () -> Unit) {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
+    OutlinedSurface {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             content()
@@ -65,11 +60,7 @@ private fun SettingsSection(title: String, content: @Composable () -> Unit) {
 /** Ayarlar: görünüm, cihaz adı, uyanık kalma, izinler, güvenilen cihazlar ve tanılama. */
 @Composable
 fun SettingsScreen(controller: AppController, stats: DiscoveryStats, onBack: () -> Unit) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().safeContentPadding(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+    PageList {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onBack) { Text("‹ Geri") }
@@ -82,11 +73,7 @@ fun SettingsScreen(controller: AppController, stats: DiscoveryStats, onBack: () 
             SettingsSection("Görünüm") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ThemeMode.entries.forEach { option ->
-                        FilterChip(
-                            selected = mode == option,
-                            onClick = { AppSettings.setTheme(option) },
-                            label = { Text(option.label) },
-                        )
+                        FilterChip(selected = mode == option, onClick = { AppSettings.setTheme(option) }, label = { Text(option.label) })
                     }
                 }
             }
@@ -99,11 +86,9 @@ fun SettingsScreen(controller: AppController, stats: DiscoveryStats, onBack: () 
                     FilterChip(selected = !fill, onClick = { AppSettings.setFillScreen(false) }, label = { Text("Tam sığdır (siyah kenarlı)") })
                     FilterChip(selected = fill, onClick = { AppSettings.setFillScreen(true) }, label = { Text("Ekranı doldur (kırpar)") })
                 }
-                Text(
+                HintText(
                     "Tam sığdır: görüntü hiç bozulmaz ve kırpılmaz, en-boy oranı farklıysa kenarlarda siyah boşluk kalır. " +
                         "Ekranı doldur: kenar kalmaz ama uzak ekranın taşan kısımları görünmez.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
@@ -114,24 +99,16 @@ fun SettingsScreen(controller: AppController, stats: DiscoveryStats, onBack: () 
             SettingsSection("Görüntü kalitesi") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StreamQuality.entries.forEach { option ->
-                        FilterChip(
-                            selected = quality == option,
-                            onClick = { AppSettings.setStreamQuality(option) },
-                            label = { Text(option.label) },
-                        )
+                        FilterChip(selected = quality == option, onClick = { AppSettings.setStreamQuality(option) }, label = { Text(option.label) })
                     }
                 }
-                Text(
+                HintText(
                     quality.detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp),
                 )
-                Text(
-                    "Başka bir cihazın ekranını izlerken geçerlidir; bir sonraki bağlantıda devreye girer. " +
+                HintText(
+                    "Başka bir cihazın ekranını izlerken geçerlidir; bağlıyken araç çubuğundan da değiştirilebilir. " +
                         "Gerçek hızı aşağıdaki Tanılama'da (kare/sn, Mbps, sınır nedeni) görebilirsin.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
@@ -141,11 +118,9 @@ fun SettingsScreen(controller: AppController, stats: DiscoveryStats, onBack: () 
             val saved by AppSettings.deviceName.collectAsState()
             var draft by remember(saved) { mutableStateOf(saved) }
             SettingsSection("Cihaz adı") {
-                Text(
+                HintText(
                     "Diğer cihazların listesinde böyle görünürsün. Boş bırakırsan cihazın kendi adı kullanılır. " +
                         "Değişiklik uygulama yeniden başlayınca geçerli olur.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
                     value = draft,
@@ -164,63 +139,43 @@ fun SettingsScreen(controller: AppController, stats: DiscoveryStats, onBack: () 
         item {
             val keepAwake by AppSettings.keepAwake.collectAsState()
             SettingsSection("Bağlantı sürerken") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Ekranı ve sistemi uyanık tut", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            "Bir oturum açıkken ekran kapanmaz, bilgisayar uykuya geçmez. Oturum bitince bırakılır.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = keepAwake, onCheckedChange = { AppSettings.setKeepAwake(it) })
-                }
+                SwitchRow(
+                    "Ekranı ve sistemi uyanık tut",
+                    "Bir oturum açıkken ekran kapanmaz, bilgisayar uykuya geçmez. Oturum bitince bırakılır.",
+                    keepAwake,
+                    AppSettings::setKeepAwake,
+                )
                 if (PlatformUi.backgroundHostSupported) {
                     val backgroundHost by AppSettings.backgroundHost.collectAsState()
                     Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Arka planda hazır bekle", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                "Uygulamayı kapatsan bile bu cihaz bulunur ve bağlantı kabul eder (sürekli bir bildirim gösterilir). " +
-                                    "Pil kullanımını biraz artırır. Tamamen durdurmak için bildirimden ya da buradan kapat.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(checked = backgroundHost, onCheckedChange = { AppSettings.setBackgroundHost(it) })
-                    }
+                    SwitchRow(
+                        "Arka planda hazır bekle",
+                        "Uygulamayı kapatsan bile bu cihaz bulunur ve bağlantı kabul eder (sürekli bir bildirim gösterilir). " +
+                            "Pil kullanımını biraz artırır. Tamamen durdurmak için bildirimden ya da buradan kapat.",
+                        backgroundHost,
+                        AppSettings::setBackgroundHost,
+                    )
                 }
                 val clipboardSync by AppSettings.clipboardSync.collectAsState()
                 if (ClipboardBridge.read != null) {
                     Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Panoyu eşitle", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                "Kontrol oturumunda kopyaladığın metin karşı cihazın panosuna da gider (iki yönlü, yalnızca metin). " +
-                                    "Şifre yöneticisinden kopyaladıkların da geçeceğini unutma; istemezsen kapat.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(checked = clipboardSync, onCheckedChange = { AppSettings.setClipboardSync(it) })
-                    }
+                    SwitchRow(
+                        "Panoyu eşitle",
+                        "Kontrol oturumunda kopyaladığın metin karşı cihazın panosuna da gider (iki yönlü, yalnızca metin). " +
+                            "Şifre yöneticisinden kopyaladıkların da geçeceğini unutma; istemezsen kapat.",
+                        clipboardSync,
+                        AppSettings::setClipboardSync,
+                    )
                 }
                 val autoReconnect by AppSettings.autoReconnect.collectAsState()
                 Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Kopunca otomatik yeniden bağlan", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            "Bağlantı beklenmedik şekilde kesilirse aynı cihaza, aynı modda sessizce yeniden bağlanılır. " +
-                                "Yalnızca daha önce güvenilen cihazlarda çalışır; Kes'e basarsanız denenmez.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = autoReconnect, onCheckedChange = { AppSettings.setAutoReconnect(it) })
-                }
+                SwitchRow(
+                    "Kopunca otomatik yeniden bağlan",
+                    "Bağlantı beklenmedik şekilde kesilirse aynı cihaza, aynı modda sessizce yeniden bağlanılır. " +
+                        "Yalnızca daha önce güvenilen cihazlarda çalışır; Kes'e basarsanız denenmez.",
+                    autoReconnect,
+                    AppSettings::setAutoReconnect,
+                )
             }
         }
 
@@ -228,19 +183,14 @@ fun SettingsScreen(controller: AppController, stats: DiscoveryStats, onBack: () 
             item {
                 val compatible by AppSettings.compatibleCapture.collectAsState()
                 SettingsSection("Ekran yakalama (bu bilgisayar paylaşılırken)") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Uyumlu yakalama (JPEG)", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                "Karşıdan görünen ekranda üst menü çubuğu ya da alttaki Dock/görev çubuğu eksikse aç: " +
-                                    "bu yöntem sistem öğeleri dahil tüm ekranı alır. Daha yüksek gecikme ve daha düşük görüntü kalitesi demektir. " +
-                                    "Sonraki bağlantıda geçerli olur.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(checked = compatible, onCheckedChange = { AppSettings.setCompatibleCapture(it) })
-                    }
+                    SwitchRow(
+                        "Uyumlu yakalama (JPEG)",
+                        "Karşıdan görünen ekranda üst menü çubuğu ya da alttaki Dock/görev çubuğu eksikse aç: " +
+                            "bu yöntem sistem öğeleri dahil tüm ekranı alır. Daha yüksek gecikme ve daha düşük görüntü kalitesi demektir. " +
+                            "Sonraki bağlantıda geçerli olur.",
+                        compatible,
+                        AppSettings::setCompatibleCapture,
+                    )
                 }
             }
         }
@@ -269,7 +219,7 @@ fun SettingsScreen(controller: AppController, stats: DiscoveryStats, onBack: () 
         item { TrustedClientsCard(controller) }
 
         item {
-            val serverEvents by org.percin.ultimatelink.net.ServerLog.events.collectAsState()
+            val serverEvents by ServerLog.events.collectAsState()
             SettingsSection("Tanılama") {
                 Text(
                     stats.summary() + PlatformInfo.details.let { if (it.isEmpty()) "" else "\n$it" } +
@@ -314,7 +264,7 @@ private fun WakeOnLanCard() {
             },
         )
         current?.let {
-            Text(it.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            HintText(it.detail)
         }
         OutlinedButton(onClick = { round++ }, enabled = !checking) { Text("Yeniden kontrol et") }
     }
@@ -329,13 +279,11 @@ private fun HostAudioCard() {
         devices = withContext(Dispatchers.IO) { runCatching { PlatformUi.listAudioInputs?.invoke().orEmpty() }.getOrDefault(emptyList()) }
     }
     SettingsSection("Bu bilgisayarın sesini gönder") {
-        Text(
+        HintText(
             "Bağlanan cihaz bu bilgisayarın sesini duyabilsin istiyorsan, sistem sesini yakalayan bir \"geri döngü\" giriş aygıtı seç: " +
                 "macOS'ta BlackHole (sesi Çoklu Çıkış Aygıtı ile hem hoparlöre hem BlackHole'a yönlendir), " +
                 "Windows'ta Stereo Mix ya da VB-Cable, Linux'ta \"Monitor of …\". MİKROFON SEÇME: sesin karşıya gider. " +
                 "Değişiklik uygulamayı yeniden başlatınca geçerli olur.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
         val list = devices

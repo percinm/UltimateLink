@@ -5,12 +5,14 @@ import io.ktor.network.sockets.*
 import io.ktor.utils.io.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import org.percin.ultimatelink.describe
 import org.percin.ultimatelink.Hmac
 import org.percin.ultimatelink.protocol.Frame
 import org.percin.ultimatelink.protocol.KeyExchange
@@ -44,8 +46,6 @@ class ControlConnection(
     var sentBytes: Long = 0
         private set
 
-    /** Bağlantının yerel ucu (hangi ağ arayüzünden geldiğini görmek için; tanılama). */
-    val localHost: String = socket.localAddress.peerIp() ?: "bilinmiyor"
     private var crypto: ChannelCrypto? = null
 
     /** Kanal şifreliyse iki tarafta aynı olan doğrulama kodu ve bağlama değeri; değilse `null`. */
@@ -72,10 +72,14 @@ class ControlConnection(
 
     suspend fun send(message: Message) {
         writeLock.withLock {
-            val packet = encode(message)
-            output.writeFully(packet)
+            val plain = encode(message)
+            val body = crypto?.encrypt(plain) ?: plain
+            val header = ByteArray(4)
+            header.putInt(0, body.size)
+            output.writeFully(header)
+            output.writeFully(body)
             output.flush()
-            sentBytes += packet.size
+            sentBytes += header.size + body.size
         }
     }
 
@@ -110,33 +114,22 @@ class ControlConnection(
         null
     }
 
-    private suspend fun encode(message: Message): ByteArray {
+    /** Mesajın `[tür][gövde]` hâli; uzunluk öneki ve şifreleme [send] içinde eklenir. */
+    private fun encode(message: Message): ByteArray {
         if (message is Frame) {
-            val packet = ByteArray(4 + FRAME_HEADER + message.jpeg.size)
-            packet.putInt(0, packet.size - 4)
-            packet[4] = TYPE_FRAME
-            packet.putLong(5, message.seq)
-            packet.putInt(13, message.width)
-            packet.putInt(17, message.height)
-            message.jpeg.copyInto(packet, 4 + FRAME_HEADER)
-            return seal(packet)
+            val body = ByteArray(FRAME_HEADER + message.jpeg.size)
+            body[0] = TYPE_FRAME
+            body.putLong(1, message.seq)
+            body.putInt(9, message.width)
+            body.putInt(13, message.height)
+            message.jpeg.copyInto(body, FRAME_HEADER)
+            return body
         }
         val json = ProtocolJson.encodeToString(Message.serializer(), message).encodeToByteArray()
-        val packet = ByteArray(5 + json.size)
-        packet.putInt(0, packet.size - 4)
-        packet[4] = TYPE_JSON
-        json.copyInto(packet, 5)
-        return seal(packet)
-    }
-
-    /** Şifreli kanalda `[uzunluk][tür|gövde]` paketini `[uzunluk][şifreli]` biçimine çevirir. Yazma kilidi altında çağrılır. */
-    private suspend fun seal(packet: ByteArray): ByteArray {
-        val c = crypto ?: return packet
-        val encrypted = c.encrypt(packet.copyOfRange(4, packet.size))
-        val out = ByteArray(4 + encrypted.size)
-        out.putInt(0, encrypted.size)
-        encrypted.copyInto(out, 4)
-        return out
+        val body = ByteArray(1 + json.size)
+        body[0] = TYPE_JSON
+        json.copyInto(body, 1)
+        return body
     }
 
     private companion object {
@@ -212,7 +205,17 @@ class ControlServer(
             val active = MutableStateFlow<Map<String, Int>>(emptyMap())
             coroutineScope {
                 while (true) {
-                    val socket = server.accept()
+                    // Tek bir kabul hatası (ör. karşı taraf hemen vazgeçti, dosya tanıtıcısı kalmadı) sunucuyu durdurmasın.
+                    val socket = try {
+                        server.accept()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        if (server.socketContext.isCompleted) throw e
+                        ServerLog.add("Bağlantı kabul edilemedi: ${e.describe()}")
+                        delay(500.milliseconds)
+                        continue
+                    }
                     val address = socket.remoteAddress.peerIp() ?: ""
                     val snapshot = active.value
                     if (snapshot.values.sum() >= MAX_CONNECTIONS || (snapshot[address] ?: 0) >= MAX_PER_ADDRESS) {

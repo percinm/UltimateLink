@@ -17,6 +17,9 @@ interface MediaPeer {
     /** İzleyici: karşıdan gelen ses parçasını açar (`true`) ya da kapatır. Ses desteklemeyen eşte etkisizdir. */
     fun setAudioEnabled(enabled: Boolean) {}
 
+    /** Host: [MediaTuning.quality] değişti, açık yayına uygula. */
+    fun applyQuality() {}
+
     /** İzleyici: karşıdan bir ses parçası geldi mi? */
     val hasAudio: StateFlow<Boolean> get() = NO_AUDIO
 

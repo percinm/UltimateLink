@@ -1,7 +1,9 @@
 package org.percin.ultimatelink
 
+import com.sun.jna.Function
+import com.sun.jna.NativeLibrary
+import com.sun.jna.Pointer
 import org.percin.ultimatelink.protocol.MediaKey
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -9,15 +11,13 @@ import java.util.concurrent.TimeUnit
  * her platformda küçük bir sistem aracı çağrılır; çağrılar ayrı bir iş parçacığında sırayla
  * çalışır, böylece kontrol kanalı okuma döngüsü beklemez.
  *
- * - macOS: osascript (JXA) ile NSSystemDefined medya olayı. Erişilebilirlik izni yeterli (Screen Recording gerekmez).
- * - Windows: PowerShell + WScript.Shell SendKeys ile sanal medya tuşu karakterleri.
+ * - macOS: oynat/duraklat, sonraki ve önceki için NSSystemDefined medya olayı doğrudan bu süreçten (JNA) gönderilir;
+ *   Erişilebilirlik izni yeterlidir. JNA kullanılamazsa osascript (JXA). Ses ayarı osascript iledir.
+ * - Windows: user32 `keybd_event` (JNA); çağrılamazsa PowerShell + WScript.Shell SendKeys.
  * - Linux: xdotool (XF86Audio*), yoksa playerctl / pactl.
  */
 internal object MediaKeys {
-    private val executor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "ultimatelink-media-keys").apply { isDaemon = true }
-    }
-    private val os = System.getProperty("os.name").orEmpty().lowercase()
+    private val executor = daemonExecutor("ultimatelink-media-keys")
 
     /** Tuşu gönderir; sistem aracı hata verirse [onError] ile kısa bir açıklama iletilir. */
     fun press(key: MediaKey, onError: (String) -> Unit) {
@@ -25,15 +25,15 @@ internal object MediaKeys {
             val problem = try {
                 run(key)
             } catch (e: Throwable) {
-                e.message ?: e::class.simpleName
+                e.describe()
             }
             if (problem != null) onError("Medya tuşu gönderilemedi (${key.name}): $problem")
         }
     }
 
     private fun run(key: MediaKey): String? = when {
-        os.contains("mac") -> mac(key)
-        os.contains("win") -> windows(key)
+        HostOs.isMac -> mac(key)
+        HostOs.isWindows -> windows(key)
         else -> linux(key)
     }
 
@@ -70,6 +70,11 @@ internal object MediaKeys {
             MediaKey.NEXT -> 17
             else -> 18
         }
+        // İzin yoksa macOS olayı sessizce yok sayar; bu yüzden önceden denetlenir.
+        if (MacPermissions.accessibilityGranted() == false) {
+            return "Mac'te UltimateLink'e Erişilebilirlik izni verilmemiş (Sistem Ayarları > Gizlilik ve Güvenlik > Erişilebilirlik)"
+        }
+        if (pressMacKey(code)) return null
         val script = """
             ObjC.import('Cocoa');
             function post(down) {
@@ -86,6 +91,58 @@ internal object MediaKeys {
         return exec("osascript", "-l", "JavaScript", "-e", script)
     }
 
+    /**
+     * Medya tuşunu osascript yerine bu süreçten basar: izin UltimateLink'e verildiği için olay kesin olarak
+     * o izinle gider. JNA ya da AppKit kullanılamıyorsa `false`.
+     */
+    private fun pressMacKey(code: Int): Boolean = try {
+        val objc = NativeLibrary.getInstance("objc")
+        val send = objc.getFunction("objc_msgSend")
+        val eventClass = NativeLibrary.getInstance("AppKit").let {
+            objc.getFunction("objc_getClass").invokePointer(arrayOf<Any?>("NSEvent"))
+        }
+        val selector = objc.getFunction("sel_registerName")
+        val createEvent = selector.invokePointer(
+            arrayOf<Any?>("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
+        )
+        val cgEventOf = selector.invokePointer(arrayOf<Any?>("CGEvent"))
+        val postEvent = NativeLibrary.getInstance("CoreGraphics").getFunction("CGEventPost")
+
+        // Olay nesneleri otomatik bırakılır (autorelease); bu iş parçacığının kendi havuzu yoktur.
+        val pool = objc.getFunction("objc_autoreleasePoolPush").invokePointer(emptyArray<Any?>())
+        try {
+            // Bırakma olayı da baştan hazırlanır: biri oluşturulamazsa tuş basılı kalmaz.
+            val events = intArrayOf(NX_KEYDOWN, NX_KEYUP).map { state ->
+                val event = send.invokePointer(
+                    arrayOf<Any?>(
+                        eventClass, createEvent,
+                        NS_SYSTEM_DEFINED,
+                        0.0, 0.0, // NSPoint: iki double, yazmaçlarda ayrı ayrı geçer
+                        state.toLong(),
+                        0.0,
+                        0L, null,
+                        NX_SUBTYPE_AUX_CONTROL_BUTTONS,
+                        ((code shl 16) or state).toLong(), -1L,
+                    ),
+                ) ?: error("NSEvent oluşturulamadı")
+                send.invokePointer(arrayOf<Any?>(event, cgEventOf)) ?: error("CGEvent oluşturulamadı")
+            }
+            postEvent.invokeVoid(arrayOf<Any?>(0, events[0]))
+            Thread.sleep(50)
+            postEvent.invokeVoid(arrayOf<Any?>(0, events[1]))
+        } finally {
+            objc.getFunction("objc_autoreleasePoolPop").invokeVoid(arrayOf<Any?>(pool))
+        }
+        true
+    } catch (e: Throwable) {
+        false
+    }
+
+    private const val NS_SYSTEM_DEFINED = 14L
+    private const val NX_SUBTYPE_AUX_CONTROL_BUTTONS: Short = 8
+    private const val NX_KEYDOWN = 0xa00
+    private const val NX_KEYUP = 0xb00
+
     // Windows sanal tuş kodları: sessiz 173, ses kıs 174, ses aç 175, sonraki 176, önceki 177, dur 178, oynat/duraklat 179.
     private fun windows(key: MediaKey): String? {
         val code = when (key) {
@@ -97,11 +154,26 @@ internal object MediaKeys {
             MediaKey.STOP -> 178
             MediaKey.PLAY_PAUSE -> 179
         }
+        if (pressWindowsKey(code)) return null
         return exec(
             "powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
             "(New-Object -ComObject WScript.Shell).SendKeys([char]$code)",
         )
     }
+
+    /** Her tuş için PowerShell açmak yavaştır; tuş doğrudan sisteme verilir. JNA kullanılamıyorsa `false`. */
+    private fun pressWindowsKey(code: Int): Boolean = try {
+        val keybdEvent = Function.getFunction("user32", "keybd_event", Function.ALT_CONVENTION)
+        for (flags in intArrayOf(KEYEVENTF_EXTENDEDKEY, KEYEVENTF_EXTENDEDKEY or KEYEVENTF_KEYUP)) {
+            keybdEvent.invokeVoid(arrayOf<Any?>(code.toByte(), 0.toByte(), flags, Pointer.NULL))
+        }
+        true
+    } catch (e: Throwable) {
+        false
+    }
+
+    private const val KEYEVENTF_EXTENDEDKEY = 1
+    private const val KEYEVENTF_KEYUP = 2
 
     private fun linux(key: MediaKey): String? {
         val xf86 = when (key) {

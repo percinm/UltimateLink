@@ -2,6 +2,9 @@ package org.percin.ultimatelink
 
 import org.percin.ultimatelink.protocol.*
 
+/** [SpecialKey] adları [ShortcutKey] ile birebir aynıdır. */
+internal fun SpecialKey.toShortcutKey(): ShortcutKey = ShortcutKey.valueOf(name)
+
 /** Uzaktan gelen girdiyi bu cihazda uygular. */
 interface InputInjector {
     fun inject(event: RemotePointerEvent)
@@ -13,6 +16,12 @@ interface InputInjector {
 
     /** Düzenleyici tuşlu kısayol. Desteklenmiyorsa `false` döner. */
     fun pressShortcut(shortcut: RemoteShortcutEvent): Boolean = false
+
+    /** [holdKey] destekleniyor mu? */
+    val supportsHeldKeys: Boolean get() = false
+
+    /** Tuşu basar ([down]) ya da bırakır; [shift] basışta Shift'in de basılı olduğunu bildirir. */
+    fun holdKey(key: ShortcutKey, down: Boolean, shift: Boolean) {}
 
     /**
      * Görüntüsüz mod (touchpad, medya tuşları) bu cihazda destekleniyor mu? Android gibi imleci
@@ -38,6 +47,9 @@ interface InputInjector {
     /** Tam ekran tuş kısayolu. */
     fun fullscreen(kind: FullscreenKind) {}
 
+    /** Oturum bitti: basılı kalmış fare düğmelerini ve tuşları bırakır (bağlantı sürükleme sırasında kopmuş olabilir). */
+    fun releaseAll() {}
+
     /**
      * Cihazda oluşan, kullanıcının bilmesi gereken sorunları (ör. medya tuşu gönderilemedi) bildirmek için dinleyici.
      * Dinleyici izleyiciye iletilir; bağlanmazsa sorunlar sessiz kalır.
@@ -47,6 +59,6 @@ interface InputInjector {
 
 /**
  * Bu cihaz dışarıdan girdi alabiliyorsa bir enjektör döndürür, değilse `null`.
- * Şimdilik yalnızca masaüstü (JVM). Android (AccessibilityService) Faz 4b'de; iOS mümkün değil.
+ * Masaüstü: java.awt.Robot, Android: Erişilebilirlik servisi; iOS mümkün değil.
  */
 expect fun createInputInjector(): InputInjector?

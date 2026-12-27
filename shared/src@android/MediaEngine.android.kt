@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.percin.ultimatelink.net.ServerLog
 import org.percin.ultimatelink.protocol.Message
 import org.percin.ultimatelink.protocol.RtcAnswer
 import org.percin.ultimatelink.protocol.RtcIce
@@ -197,7 +198,7 @@ private abstract class AndroidBasePeer(
         val quality = MediaTuning.quality
         val ok = runCatching { pc.setBitrate(null, quality.startBitrateBps, quality.maxBitrateBps) }
         MediaDiagnostics.report(
-            "bit hızı ipucu: ${if (ok.getOrDefault(false)) "uygulandı (${quality.startBitrateBps / 1_000_000}–${quality.maxBitrateBps / 1_000_000} Mbps)" else "uygulanamadı"}",
+            "bit hızı ipucu: ${if (ok.getOrDefault(false)) "uygulandı (${quality.startMbps}–${quality.maxMbps} Mbps)" else "uygulanamadı"}",
         )
     }
 
@@ -371,7 +372,7 @@ private class AndroidHostPeer(
         val ready = CompletableDeferred<Unit>()
         AndroidPlatform.sharingServiceReady = { ready.complete(Unit) }
         val context = AndroidPlatform.appContext
-        val service = Intent().setClassName(context.packageName, AndroidPlatform.SHARE_SERVICE_CLASS)
+        val service = shareServiceIntent(context)
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(service) else context.startService(service)
         withTimeout(5_000.milliseconds) { ready.await() }
         MediaDiagnostics.report("ön plan servisi hazır")
@@ -438,15 +439,20 @@ private class AndroidHostPeer(
             sender.setParameters(parameters)
         }
         val text = "yayın profili ${quality.label} ($stage): " +
-            if (result.getOrDefault(false)) "üst sınır ${quality.maxBitrateBps / 1_000_000} Mbps uygulandı" else "uygulanamadı"
+            if (result.getOrDefault(false)) "üst sınır ${quality.maxMbps} Mbps uygulandı" else "uygulanamadı"
         MediaDiagnostics.report(text)
-        org.percin.ultimatelink.net.ServerLog.add(text)
+        ServerLog.add(text)
     }
 
     override fun onConnected() {
         super.onConnected()
         applyBitrateHints()
         applySenderTuning("bağlandı")
+    }
+
+    override fun applyQuality() {
+        applyBitrateHints()
+        applySenderTuning("oturum içinde")
     }
 
     override fun handleSignal(message: Message) {
@@ -466,10 +472,11 @@ private class AndroidHostPeer(
         runCatching { track?.dispose() }
         AndroidPlatform.sharingServiceReady = null
         val context = AndroidPlatform.appContext
-        runCatching {
-            context.stopService(Intent().setClassName(context.packageName, AndroidPlatform.SHARE_SERVICE_CLASS))
-        }
+        runCatching { context.stopService(shareServiceIntent(context)) }
     }
+
+    private fun shareServiceIntent(context: Context) =
+        Intent().setClassName(context.packageName, AndroidPlatform.SHARE_SERVICE_CLASS)
 
     private companion object {
         const val MAX_EDGE = 1920

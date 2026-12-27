@@ -30,15 +30,14 @@ object KeepAwake {
     fun set(enabled: Boolean) {
         release()
         if (!enabled) return
-        val os = System.getProperty("os.name").orEmpty().lowercase()
         runCatching {
             when {
-                "mac" in os || "darwin" in os -> {
+                HostOs.isMac -> {
                     // -d ekran, -i boşta kalma, -s güç kaynağındayken sistem uykusu; üst süreç bitince kendiliğinden kalkar.
                     process = ProcessBuilder("caffeinate", "-d", "-i", "-s", "-w", ProcessHandle.current().pid().toString())
                         .redirectErrorStream(true).start()
                 }
-                "win" in os -> startWindows()
+                HostOs.isWindows -> startWindows()
                 else -> {
                     process = ProcessBuilder(
                         "systemd-inhibit", "--what=idle:sleep", "--who=UltimateLink",

@@ -29,37 +29,17 @@ class HostService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
         val stop = PendingIntent.getService(
-            this, 1, Intent(this, HostService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            this, 1, Intent(this, HostService::class.java).setAction(ACTION_STOP), PENDING_FLAGS,
         )
-        val builder = if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Arka planda hazır", NotificationManager.IMPORTANCE_MIN),
-            )
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-        val notification = builder
+        val notification = notificationBuilder(CHANNEL_ID, "Arka planda hazır", NotificationManager.IMPORTANCE_MIN)
             .setContentTitle("UltimateLink")
             .setContentText("Bağlantı kabul etmeye hazır")
-            .setSmallIcon(android.R.drawable.ic_menu_share)
             .setOngoing(true)
-            .setContentIntent(open)
+            .setContentIntent(openAppIntent(requestCode = 0))
             .addAction(Notification.Action.Builder(null, "Durdur", stop).build())
             .build()
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+        startForegroundCompat(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         acquireLocks()
         AppRuntime.startInBackground()
         return START_STICKY
@@ -104,34 +84,20 @@ class HostService : Service() {
                 ) {
                     return
                 }
-                val manager = context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-                val builder = if (Build.VERSION.SDK_INT >= 26) {
-                    manager.createNotificationChannel(
-                        NotificationChannel("incoming", "Bağlantı istekleri", NotificationManager.IMPORTANCE_HIGH),
-                    )
-                    Notification.Builder(context, "incoming")
-                } else {
-                    @Suppress("DEPRECATION")
-                    Notification.Builder(context)
-                }
-                val open = PendingIntent.getActivity(
-                    context, 2, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
-                manager.notify(
-                    1003,
-                    builder.setContentTitle("Bağlantı isteği")
-                        .setContentText("$name bu cihaza bağlanmak istiyor")
-                        .setSmallIcon(android.R.drawable.ic_menu_share)
-                        .setAutoCancel(true)
-                        .setContentIntent(open)
-                        .build(),
-                )
+                val notification = context
+                    .notificationBuilder("incoming", "Bağlantı istekleri", NotificationManager.IMPORTANCE_HIGH)
+                    .setContentTitle("Bağlantı isteği")
+                    .setContentText("$name bu cihaza bağlanmak istiyor")
+                    .setAutoCancel(true)
+                    .setContentIntent(context.openAppIntent(requestCode = 2))
+                    .build()
+                context.notificationManager.notify(INCOMING_NOTIFICATION_ID, notification)
             }
         }
 
         const val ACTION_STOP = "org.percin.ultimatelink.STOP_HOST"
         private const val CHANNEL_ID = "background-host"
         private const val NOTIFICATION_ID = 1002
+        private const val INCOMING_NOTIFICATION_ID = 1003
     }
 }

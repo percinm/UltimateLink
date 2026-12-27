@@ -1,5 +1,7 @@
 package org.percin.ultimatelink
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -7,6 +9,7 @@ import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -105,21 +108,21 @@ class MainActivity : ComponentActivity() {
         PlatformUi.setKeepAwake = { enabled ->
             runOnUiThread {
                 if (enabled) {
-                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
-                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
             }
         }
         PlatformUi.openControlSettings = { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         PlatformUi.checkControlReady = { AndroidInput.service != null }
-        val clipboardManager = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         // Android 10+: pano yalnızca uygulama ön plandayken okunabilir; aksi halde null döner ve eşitleme o an atlanır.
         ClipboardBridge.read = {
             clipboardManager.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(applicationContext)?.toString()
         }
         ClipboardBridge.write = { text ->
-            clipboardManager.setPrimaryClip(android.content.ClipData.newPlainText("UltimateLink", text))
+            clipboardManager.setPrimaryClip(ClipData.newPlainText("UltimateLink", text))
         }
         PlatformUi.backgroundHostSupported = true
         PlatformUi.setBackgroundHost = { enabled -> runOnUiThread { applyBackgroundHost(enabled) } }
@@ -166,10 +169,6 @@ class MainActivity : ComponentActivity() {
             applicationInfo.targetSdkVersion >= LOCAL_NETWORK_API_LEVEL &&
             checkSelfPermission(LOCAL_NETWORK_PERMISSION) != PackageManager.PERMISSION_GRANTED
 
-    /**
-     * Birçok Android cihaz, kilit tutulmadıkça Wi-Fi üzerinden gelen yayın/çok noktaya yayın UDP
-     * paketlerini pil tasarrufu için düşürür. Keşif için gerekli.
-     */
     /** Yayın/oturum sürerken Wi-Fi'ı düşük gecikme (yoksa yüksek performans) modunda tutar; güç tasarrufu jitter yapar. */
     private fun applyLowLatencyNetwork(enabled: Boolean) {
         runCatching {
@@ -193,6 +192,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Birçok Android cihaz, kilit tutulmadıkça Wi-Fi üzerinden gelen yayın/çok noktaya yayın UDP
+     * paketlerini pil tasarrufu için düşürür. Keşif için gerekli.
+     */
     private fun acquireMulticastLock() {
         runCatching {
             val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager

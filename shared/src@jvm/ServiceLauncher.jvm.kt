@@ -23,24 +23,28 @@ internal object ServiceLauncher {
         RemoteService.SPOTIFY to Target("https://open.spotify.com", macApp = "Spotify", windowsScheme = "spotify"),
     )
 
+    private val executor = daemonExecutor("ultimatelink-services")
+
+    /** [open]'ı ayrı bir iş parçacığında sırayla çalıştırır; açılamazsa [onError] çağrılır. */
+    fun openAsync(service: RemoteService, onError: (String) -> Unit) {
+        executor.execute { runCatching { open(service) }.getOrNull()?.let(onError) }
+    }
+
     /** Açılamazsa kullanıcıya gösterilecek kısa açıklama, başarılıysa `null`. */
     fun open(service: RemoteService): String? {
         val target = targets[service] ?: return "${service.label} tanımlı değil"
-        val os = System.getProperty("os.name").orEmpty().lowercase()
-        val mac = "mac" in os || "darwin" in os
-        val windows = "win" in os
-        if (mac && target.macApp != null && run("open", "-a", target.macApp)) return null
-        if (windows && target.windowsScheme != null && windowsSchemeRegistered(target.windowsScheme) &&
+        if (HostOs.isMac && target.macApp != null && run("open", "-a", target.macApp)) return null
+        if (HostOs.isWindows && target.windowsScheme != null && windowsSchemeRegistered(target.windowsScheme) &&
             run("cmd", "/c", "start", "", "${target.windowsScheme}:")
         ) {
             return null
         }
-        return openInBrowser(target.url, mac, windows)?.let { "${service.label} açılamadı: $it" }
+        return openInBrowser(target.url)?.let { "${service.label} açılamadı: $it" }
     }
 
     private fun windowsSchemeRegistered(scheme: String): Boolean = run("reg", "query", "HKEY_CLASSES_ROOT\\$scheme", "/ve")
 
-    private fun openInBrowser(url: String, mac: Boolean, windows: Boolean): String? {
+    private fun openInBrowser(url: String): String? {
         runCatching {
             if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
                 Desktop.getDesktop().browse(URI(url))
@@ -48,8 +52,8 @@ internal object ServiceLauncher {
             }
         }
         val ok = when {
-            mac -> run("open", url)
-            windows -> run("cmd", "/c", "start", "", url)
+            HostOs.isMac -> run("open", url)
+            HostOs.isWindows -> run("cmd", "/c", "start", "", url)
             else -> run("xdg-open", url)
         }
         return if (ok) null else "tarayıcı başlatılamadı"
@@ -57,8 +61,16 @@ internal object ServiceLauncher {
 
     /** Komutu çalıştırır; 10 sn içinde 0 koduyla biterse `true`. Çıktısı atılır. */
     private fun run(vararg command: String): Boolean = runCatching {
-        val process = ProcessBuilder(*command).redirectErrorStream(true).start()
-        process.inputStream.use { it.readBytes() }
-        process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0
+        // Çıktı okunarak beklenirse süre sınırı işlemez; doğrudan atılır.
+        val process = ProcessBuilder(*command)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+        if (process.waitFor(10, TimeUnit.SECONDS)) {
+            process.exitValue() == 0
+        } else {
+            process.destroyForcibly()
+            false
+        }
     }.getOrDefault(false)
 }

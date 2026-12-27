@@ -5,7 +5,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -14,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -25,20 +25,24 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +52,7 @@ import org.percin.ultimatelink.protocol.*
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @Composable
@@ -58,8 +63,9 @@ fun MainScreen(controller: AppController) {
     val session by controller.session.collectAsState()
     val incoming by controller.incoming.collectAsState()
     var manualHost by remember { mutableStateOf("") }
-    val frame by controller.frame.collectAsState()
-    val streamInfo by controller.streamInfo.collectAsState()
+    // Her karede değişirler: burada okunmaz, State olarak aktarılıp yalnızca kullanıldıkları yerde okunurlar.
+    val frame = controller.frame.collectAsState()
+    val streamInfo = controller.streamInfo.collectAsState()
     val audioAvailable by controller.audioAvailable.collectAsState()
     val audioMuted by controller.audioMuted.collectAsState()
     val videoSize by controller.videoSize.collectAsState()
@@ -94,11 +100,13 @@ fun MainScreen(controller: AppController) {
             viewerSession,
             frame,
             videoSize,
-            listOfNotNull(streamInfo.takeIf { it.isNotBlank() }, hostNotice).joinToString("\n"),
+            streamInfo,
+            hostNotice,
             onPointer = controller::sendPointer,
             onText = controller::sendText,
             onKey = controller::sendKey,
             onShortcut = controller::sendShortcut,
+            onKeyHold = controller::sendKeyHold,
             onDisconnect = controller::disconnect,
             audioAvailable = audioAvailable,
             audioMuted = audioMuted,
@@ -111,70 +119,59 @@ fun MainScreen(controller: AppController) {
     if (showSettings) {
         SettingsScreen(controller, stats, onBack = { showSettings = false })
     } else {
-    // Tüm sayfa tek kaydırılabilir liste: cihaz çoksa ya da ekran yatayken üst bölümler de birlikte kayar.
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().safeContentPadding(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("UltimateLink", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        "${controller.self.name}, ${controller.self.platform.label}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                SettingsButton(onClick = { showSettings = true })
-            }
-        }
-        if (status.isNotBlank()) {
+        // Tüm sayfa tek kaydırılabilir liste: cihaz çoksa ya da ekran yatayken üst bölümler de birlikte kayar.
+        PageList {
             item {
-                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer) {
-                    Text(
-                        status,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
-            }
-        }
-
-        item { ControlPermissionBanner() }
-
-        reconnecting?.let { r ->
-            item {
-                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("UltimateLink", style = MaterialTheme.typography.headlineMedium)
                         Text(
-                            "${r.deviceName} cihazına yeniden bağlanılıyor (${r.attempt}/${r.total})…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.weight(1f),
+                            "${controller.self.name}, ${controller.self.platform.label}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        TextButton(onClick = controller::cancelReconnect) { Text("Vazgeç") }
+                    }
+                    SettingsButton(onClick = { showSettings = true })
+                }
+            }
+            if (status.isNotBlank()) {
+                item {
+                    MessageBar(status, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            }
+
+            item { ControlPermissionBanner() }
+
+            reconnecting?.let { r ->
+                item {
+                    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "${r.deviceName} cihazına yeniden bağlanılıyor (${r.attempt}/${r.total})…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = controller::cancelReconnect) { Text("Vazgeç") }
+                        }
                     }
                 }
             }
-        }
-        session?.let { s -> item { SessionCard(s, onDisconnect = controller::disconnect) } }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Yakındaki cihazlar", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Text(
-                    devices.size.toString(),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                RefreshButton(refreshing = refreshing, onClick = controller::refreshDevices)
+            session?.let { s -> item { SessionCard(s, onDisconnect = controller::disconnect) } }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Yakındaki cihazlar", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Text(
+                        devices.size.toString(),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    RefreshButton(refreshing = refreshing, onClick = controller::refreshDevices)
+                }
             }
-        }
             if (devices.isEmpty()) {
                 item {
                     Text(
@@ -199,11 +196,7 @@ fun MainScreen(controller: AppController) {
                 OfflineDeviceRow(known, onWake = { controller.wake(known) }, onForget = { controller.forgetKnownDevice(known.id) })
             }
             item {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
+                OutlinedSurface {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("IP adresiyle bağlan", style = MaterialTheme.typography.titleSmall)
                         OutlinedTextField(
@@ -236,7 +229,7 @@ fun MainScreen(controller: AppController) {
             SessionMode.CONTROL -> "kontrol, görüntüsüz kontrol ve izleme (hepsi)"
         }
         AlertDialog(
-            onDismissRequest = { controller.answer(request, false) },
+            onDismissRequest = { controller.reject(request) },
             title = { Text("Bağlantı isteği") },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -247,7 +240,10 @@ fun MainScreen(controller: AppController) {
                         modifier = Modifier.padding(top = 4.dp),
                     )
                     Text("Karşı cihaza girmesi gereken PIN:", modifier = Modifier.padding(top = 8.dp))
-                    Box(modifier = Modifier.padding(vertical = 8.dp)) { PinDigits(request.pin) }
+                    Box(modifier = Modifier.padding(vertical = 8.dp)) {
+                        val currentPin by request.pin.collectAsState()
+                        PinDigits(currentPin)
+                    }
                     Text(
                         "Güvenlik kodu: ${request.verificationCode} (isteğiyle gelen cihazda da aynı görünür; farklıysa reddedin).",
                         style = MaterialTheme.typography.bodySmall,
@@ -264,7 +260,7 @@ fun MainScreen(controller: AppController) {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { controller.answer(request, false) }) { Text("Reddet") } },
+            confirmButton = { TextButton(onClick = { controller.reject(request) }) { Text("Reddet") } },
         )
     }
 
@@ -279,7 +275,7 @@ fun MainScreen(controller: AppController) {
                     Text("${p.host.name} ekranında görünen 6 haneli PIN'i girin.")
                     if (p.attemptsLeft < 3) {
                         Text(
-                            "PIN yanlış. Kalan deneme: ${p.attemptsLeft}",
+                            "PIN yanlış. Ekranda yeni bir PIN görünüyor, onu girin. Kalan deneme: ${p.attemptsLeft}",
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(top = 4.dp),
                         )
@@ -310,11 +306,7 @@ fun MainScreen(controller: AppController) {
 
 @Composable
 private fun DeviceRow(device: DiscoveredDevice, enabled: Boolean, onConnect: (SessionMode) -> Unit) {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
+    OutlinedSurface {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
@@ -330,11 +322,7 @@ private fun DeviceRow(device: DiscoveredDevice, enabled: Boolean, onConnect: (Se
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(device.info.name, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "${device.info.platform.label}, ${device.host}" + if (device.viaScan) ", tarama ile bulundu" else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    HintText("${device.info.platform.label}, ${device.host}" + if (device.viaScan) ", tarama ile bulundu" else "")
                 }
             }
             ModeButtons(enabled = enabled, onConnect = onConnect)
@@ -345,11 +333,7 @@ private fun DeviceRow(device: DiscoveredDevice, enabled: Boolean, onConnect: (Se
 /** Ağda şu an görünmeyen, daha önce görülmüş cihaz: "Uyandır" ağ kartına sihirli paket gönderir. */
 @Composable
 private fun OfflineDeviceRow(device: KnownDevice, onWake: () -> Unit, onForget: () -> Unit) {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
+    OutlinedSurface {
         Row(
             modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -357,11 +341,7 @@ private fun OfflineDeviceRow(device: KnownDevice, onWake: () -> Unit, onForget: 
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(device.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    "Çevrimdışı, ${device.platform.label}, son adres ${device.host}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                HintText("Çevrimdışı, ${device.platform.label}, son adres ${device.host}")
             }
             TextButton(onClick = onForget) { Text("Unut") }
             Button(onClick = onWake) { Text("Uyandır") }
@@ -414,18 +394,31 @@ private fun PinDigits(pin: String) {
     }
 }
 
+/** Kaynağı kutuya sığdıran (ya da [fill] ise taşırarak dolduran) ölçek. */
+private fun fitScale(boxWidth: Float, boxHeight: Float, sourceWidth: Int, sourceHeight: Int, fill: Boolean): Float {
+    val horizontal = boxWidth / sourceWidth
+    val vertical = boxHeight / sourceHeight
+    return if (fill) maxOf(horizontal, vertical) else min(horizontal, vertical)
+}
+
 private const val DOUBLE_TAP_MS = 300L
+
+/** Fare hareketi gönderme aralığı (~125 Hz); host yetişemezse bekleyenleri birleştirir. */
+private const val MOUSE_MOVE_INTERVAL_MS = 8L
+private const val TOUCH_MOVE_INTERVAL_MS = 30L
 
 @Composable
 private fun ViewerScreen(
     session: ActiveSession,
-    frame: ImageBitmap?,
+    frame: State<ImageBitmap?>,
     videoSize: IntSize?,
-    streamInfo: String,
+    streamInfo: State<String>,
+    hostNotice: String?,
     onPointer: (RemotePointerEvent) -> Unit,
     onText: (String) -> Unit,
     onKey: (SpecialKey) -> Unit,
     onShortcut: (RemoteShortcutEvent) -> Unit,
+    onKeyHold: (RemoteKeyHoldEvent) -> Unit,
     onDisconnect: () -> Unit,
     audioAvailable: Boolean,
     audioMuted: Boolean,
@@ -433,7 +426,8 @@ private fun ViewerScreen(
 ) {
     val control = session.mode == SessionMode.CONTROL
     val fillScreen by AppSettings.fillScreen.collectAsState()
-    val latestFrame by rememberUpdatedState(frame)
+    // Yalnızca boyut değişince yeniden oluşturulur; karenin kendisi çizim aşamasında okunur.
+    val frameSize by remember(frame) { derivedStateOf { frame.value?.let { IntSize(it.width, it.height) } } }
     val latestVideoSize by rememberUpdatedState(videoSize)
     val latestOnPointer by rememberUpdatedState(onPointer)
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
@@ -443,19 +437,17 @@ private fun ViewerScreen(
     fun normalize(position: Offset): Offset? {
         // Yerel video yüzeyi çiziliyorsa (WebRTC, Android) onun boyutu; değilse bitmap kare.
         val native = latestVideoSize
-        val sourceWidth = native?.width ?: latestFrame?.width ?: return null
-        val sourceHeight = native?.height ?: latestFrame?.height ?: return null
+        val sourceWidth = native?.width ?: frameSize?.width ?: return null
+        val sourceHeight = native?.height ?: frameSize?.height ?: return null
         if (boxSize.width == 0 || boxSize.height == 0 || sourceWidth == 0 || sourceHeight == 0) return null
-        val widthScale = boxSize.width.toFloat() / sourceWidth
-        val heightScale = boxSize.height.toFloat() / sourceHeight
-        val scale = if (fillScreen) maxOf(widthScale, heightScale) else min(widthScale, heightScale)
+        val scale = fitScale(boxSize.width.toFloat(), boxSize.height.toFloat(), sourceWidth, sourceHeight, fillScreen)
         val drawnWidth = sourceWidth * scale
         val drawnHeight = sourceHeight * scale
         val left = (boxSize.width - drawnWidth) / 2f
         val top = (boxSize.height - drawnHeight) / 2f
         val nx = (position.x - left) / drawnWidth
         val ny = (position.y - top) / drawnHeight
-        if (nx !in 0f..1f || ny < 0f || ny > 1f) return null
+        if (nx !in 0f..1f || ny !in 0f..1f) return null
         return Offset(nx, ny)
     }
 
@@ -470,7 +462,6 @@ private fun ViewerScreen(
     }
 
     // Dokunma: tık • çift dokunma: çift tık • uzun basma: sağ tık • sürükleme: basılı tutarak taşı.
-    // Masaüstünde fare hareketi ve tekerlek de iletilir.
     // Masaüstünde gerçek fare: sol/sağ/orta düğmeler ve sürükleme olduğu gibi iletilir (dokunma hareketleri yalnızca dokunmatik cihazlar için).
     val desktopMouse = PlatformUi.supportsWindowFullscreen
     val gestures = if (control) {
@@ -536,11 +527,25 @@ private fun ViewerScreen(
             })
             .pointerInput(Unit) {
                 var lastMoveAt = 0L
+                var pendingMove: Offset? = null
                 val mouseDown = BooleanArray(3)
                 awaitPointerEventScope {
                     while (true) {
-                        val event = awaitPointerEvent()
+                        // Aralık dolmadan gelen hareket bekletilir; fare durursa son konum yine de gider.
+                        val waitingMove = pendingMove
+                        val event = if (waitingMove == null) {
+                            awaitPointerEvent()
+                        } else {
+                            withTimeoutOrNull(MOUSE_MOVE_INTERVAL_MS) { awaitPointerEvent() }
+                        }
+                        if (event == null) {
+                            pendingMove = null
+                            waitingMove?.let { at -> normalize(at)?.let { send(PointerAction.MOVE, it) } }
+                            continue
+                        }
                         val change = event.changes.firstOrNull() ?: continue
+                        // Diğer olaylar kendi konumunu taşır: bekleyen hareket onlardan sonra gitmemeli.
+                        pendingMove = null
                         if (desktopMouse && (event.type == PointerEventType.Press || event.type == PointerEventType.Release)) {
                             // Hangi düğmelerin basılı olduğu değişti: yeni basılanlar DOWN, bırakılanlar UP olarak gider.
                             val now = listOf(
@@ -565,9 +570,14 @@ private fun ViewerScreen(
                             PointerEventType.Scroll -> normalize(change.position)?.let {
                                 send(PointerAction.SCROLL, it, scrollY = change.scrollDelta.y)
                             }
-                            PointerEventType.Move -> if (change.uptimeMillis - lastMoveAt >= 30L) {
-                                lastMoveAt = change.uptimeMillis
-                                normalize(change.position)?.let { send(PointerAction.MOVE, it) }
+                            PointerEventType.Move -> {
+                                val interval = if (change.type == PointerType.Mouse) MOUSE_MOVE_INTERVAL_MS else TOUCH_MOVE_INTERVAL_MS
+                                if (change.uptimeMillis - lastMoveAt >= interval) {
+                                    lastMoveAt = change.uptimeMillis
+                                    normalize(change.position)?.let { send(PointerAction.MOVE, it) }
+                                } else if (change.type == PointerType.Mouse) {
+                                    pendingMove = change.position
+                                }
                             }
                             else -> Unit
                         }
@@ -589,34 +599,24 @@ private fun ViewerScreen(
     val latestOnText by rememberUpdatedState(onText)
     val latestOnKey by rememberUpdatedState(onKey)
     val latestOnShortcut by rememberUpdatedState(onShortcut)
-    // Seçili düzenleyici tuş varsa bir sonraki tuş/harf kısayol olarak gider ve seçim kalkar.
-    val stickyKey: (SpecialKey) -> Unit = { key ->
-        if (sticky.any) {
-            latestOnShortcut(sticky.make(key.toShortcutKey()))
-            sticky.clear()
-        } else {
-            latestOnKey(key)
-        }
-    }
-    val stickyText: (String) -> Unit = { text ->
-        val direct = text.singleOrNull()?.let(::charToShortcutKey)
-        if (sticky.any && direct != null) {
-            latestOnShortcut(sticky.make(direct))
-            sticky.clear()
-        } else {
-            latestOnText(text)
-        }
-    }
+    val stickyKey: (SpecialKey) -> Unit = { sticky.sendKey(it, latestOnKey, latestOnShortcut) }
+    val stickyText: (String) -> Unit = { sticky.sendText(it, latestOnText, latestOnShortcut) }
     // Uzak ekrana fiziksel klavye: ekran odaktayken Ctrl/Alt/Cmd kısayolları ve yazılar host'a gider.
     val screenFocus = remember { FocusRequester() }
     val latestKeyboardOpen by rememberUpdatedState(keyboardOpen)
     LaunchedEffect(control, keyboardOpen) {
         if (control && !keyboardOpen) runCatching { screenFocus.requestFocus() }
     }
+    val latestOnKeyHold by rememberUpdatedState(onKeyHold)
+    val heldKeys = remember(session) { if (session.heldKeys) HeldKeys { latestOnKeyHold(it) } else null }
+    // Pencereden çıkılınca bırakma olayı buraya gelmez: tuş host'ta basılı kalmasın.
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(windowFocused, heldKeys) { if (!windowFocused) heldKeys?.releaseAll() }
     val keyCapture = if (control) {
         Modifier
             .focusRequester(screenFocus)
-            .onPreviewKeyEvent { it.forward(onShortcut = { s -> latestOnShortcut(s) }, onText = { t -> latestOnText(t) }) }
+            .onFocusChanged { if (!it.isFocused) heldKeys?.releaseAll() }
+            .onPreviewKeyEvent { it.forward(heldKeys, onShortcut = { s -> latestOnShortcut(s) }, onText = { t -> latestOnText(t) }) }
             .focusable()
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -646,25 +646,29 @@ private fun ViewerScreen(
             if (videoSize != null) {
                 // SurfaceViewRenderer, kendi boyutu görüntünün en-boy oranına uymazsa görüntüyü KIRPARAK doldurur (üst/alt ya da
                 // yanlar kaybolur). "Tam sığdır" için yüzeyi görüntünün oranında, kutunun içinde ortalı boyutlandırıyoruz.
-                val density = androidx.compose.ui.platform.LocalDensity.current
+                val density = LocalDensity.current
                 val surfaceModifier = if (fillScreen || boxSize.width == 0 || boxSize.height == 0) {
                     Modifier.fillMaxSize()
                 } else {
-                    val fit = min(boxSize.width.toFloat() / videoSize.width, boxSize.height.toFloat() / videoSize.height)
+                    val fit = fitScale(boxSize.width.toFloat(), boxSize.height.toFloat(), videoSize.width, videoSize.height, fill = false)
                     with(density) { Modifier.size((videoSize.width * fit).toDp(), (videoSize.height * fit).toDp()) }
                 }
                 RemoteVideoSurface(surfaceModifier, fill = fillScreen)
-            } else if (frame != null) {
+            } else if (frameSize != null) {
                 // Pencere akıştan küçükse (küçültme) mipmap'li süzme metni okunur tutar, bilinear ise tırtıklandırır;
                 // büyütürken kübik süzme daha keskindir.
-                val shrinking = (boxSize.width in 1 until frame.width) || (boxSize.height in 1 until frame.height)
-                Image(
-                    bitmap = frame,
-                    contentDescription = "Uzak ekran",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = if (fillScreen) ContentScale.Crop else ContentScale.Fit,
-                    filterQuality = if (shrinking) FilterQuality.Medium else FilterQuality.High,
-                )
+                Canvas(modifier = Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Uzak ekran" }) {
+                    val image = frame.value ?: return@Canvas
+                    val shrinking = size.width < image.width || size.height < image.height
+                    val scale = fitScale(size.width, size.height, image.width, image.height, fillScreen)
+                    val drawn = IntSize((image.width * scale).roundToInt(), (image.height * scale).roundToInt())
+                    drawImage(
+                        image,
+                        dstOffset = IntOffset(((size.width - drawn.width) / 2f).roundToInt(), ((size.height - drawn.height) / 2f).roundToInt()),
+                        dstSize = drawn,
+                        filterQuality = if (shrinking) FilterQuality.Medium else FilterQuality.High,
+                    )
+                }
             } else {
                 Text("Ekran bekleniyor…", style = MaterialTheme.typography.bodyMedium, color = Color.White)
             }
@@ -677,21 +681,21 @@ private fun ViewerScreen(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
             ) {
-                Row(
+                // Dar ekranda (dik telefon) düğmeler sıkışıp kaybolmasın diye alt satıra geçer.
+                FlowRow(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (toolbarOpen) {
-                        Text(
-                            "${session.peer.name} • ${session.mode.label}\n$streamInfo",
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
+                        StreamInfoText(session, streamInfo, hostNotice)
                         if (control) {
                             KeyButton("▲") { send(PointerAction.SCROLL, lastPosition, scrollY = -3f) }
                             KeyButton("▼") { send(PointerAction.SCROLL, lastPosition, scrollY = 3f) }
                             KeyButton(if (keyboardOpen) "Klavye ✕" else "Klavye") { keyboardOpen = !keyboardOpen }
+                        }
+                        if (session.liveQuality) {
+                            QualityButton(onClosed = { if (control && !keyboardOpen) runCatching { screenFocus.requestFocus() } })
                         }
                         Button(
                             onClick = onDisconnect,
@@ -724,10 +728,7 @@ private fun ViewerScreen(
             ) {
                 RemoteTextInput(onText = stickyText, onKey = stickyKey, modifier = Modifier.fillMaxWidth())
                 ShortcutBar(sticky, session.peer.platform, onShortcut)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                ScrollingRow {
                     KeyButton("⌫") { stickyKey(SpecialKey.BACKSPACE) }
                     KeyButton("⏎") { stickyKey(SpecialKey.ENTER) }
                     KeyButton("Tab") { stickyKey(SpecialKey.TAB) }
@@ -747,12 +748,41 @@ private fun ViewerScreen(
     }
 }
 
+/** Görüntü kalitesi menüsü; seçim kaydedilir ve açık oturuma hemen uygulanır. [onClosed]: menü odağı geri verdi. */
 @Composable
-internal fun KeyButton(label: String, onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-    ) { Text(label) }
+private fun QualityButton(onClosed: () -> Unit) {
+    val quality by AppSettings.streamQuality.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    fun close() {
+        open = false
+        onClosed()
+    }
+    Box {
+        KeyButton("Kalite: ${quality.label}") { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = ::close) {
+            StreamQuality.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text("${option.label} (en çok ${option.maxMbps} Mbps)") },
+                    trailingIcon = { if (option == quality) Text("✓") },
+                    onClick = {
+                        AppSettings.setStreamQuality(option)
+                        close()
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Ayrı bileşen: metin her karede değişse bile yalnızca burası yeniden oluşturulur. */
+@Composable
+private fun StreamInfoText(session: ActiveSession, streamInfo: State<String>, hostNotice: String?) {
+    val details = listOfNotNull(streamInfo.value.takeIf { it.isNotBlank() }, hostNotice).joinToString("\n")
+    Text(
+        "${session.peer.name} • ${session.mode.label}\n$details",
+        style = MaterialTheme.typography.labelSmall,
+        modifier = Modifier.padding(start = 4.dp),
+    )
 }
 
 @Composable
@@ -772,13 +802,7 @@ private fun SessionCard(session: ActiveSession, onDisconnect: () -> Unit) {
                 },
                 style = MaterialTheme.typography.bodySmall,
             )
-            Button(
-                onClick = onDisconnect,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-            ) { Text("Bağlantıyı kes") }
+            DisconnectButton("Bağlantıyı kes", onDisconnect)
         }
     }
 }
@@ -847,10 +871,7 @@ private fun RefreshButton(refreshing: Boolean, onClick: () -> Unit) {
 private fun SpeakerButton(muted: Boolean, available: Boolean, onClick: () -> Unit) {
     val base = MaterialTheme.colorScheme.onSurface
     val color = if (available) base else base.copy(alpha = 0.4f)
-    val label = when {
-        muted -> "Sesi aç"
-        else -> "Sesi kapat"
-    }
+    val label = if (muted) "Sesi aç" else "Sesi kapat"
     IconButton(onClick = onClick, modifier = Modifier.size(36.dp).semantics { contentDescription = label }) {
         Canvas(modifier = Modifier.size(22.dp)) {
             val w = size.width

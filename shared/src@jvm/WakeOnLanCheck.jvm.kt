@@ -3,7 +3,9 @@ package org.percin.ultimatelink
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.*
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * Bu bilgisayarın Wake-on-LAN durumunu işletim sisteminden okur (yalnızca okur, hiçbir şeyi değiştirmez).
@@ -15,16 +17,13 @@ object WakeOnLanCheck {
         PlatformUi.checkWakeOnLan = { check() }
     }
 
-    fun check(): WakeOnLanStatus {
-        val os = System.getProperty("os.name").orEmpty().lowercase()
-        return runCatching {
-            when {
-                "mac" in os || "darwin" in os -> mac()
-                "win" in os -> windows()
-                else -> linux()
-            }
-        }.getOrElse { WakeOnLanStatus(null, "Durum okunamadı: ${it.message ?: it::class.simpleName}") }
-    }
+    fun check(): WakeOnLanStatus = runCatching {
+        when {
+            HostOs.isMac -> mac()
+            HostOs.isWindows -> windows()
+            else -> linux()
+        }
+    }.getOrElse { WakeOnLanStatus(null, "Durum okunamadı: ${it.describe()}") }
 
     private fun mac(): WakeOnLanStatus {
         val out = exec("pmset", "-g")
@@ -70,11 +69,19 @@ object WakeOnLanCheck {
         }
     }
 
-    /** Komutu çalıştırıp çıktısını döndürür; 8 sn içinde bitmezse ya da hata olursa boş. */
-    private fun exec(vararg command: String): String = runCatching {
+    /** Komutu çalıştırıp çıktısını döndürür; [timeoutMs] içinde bitmezse ya da hata olursa boş. */
+    internal fun exec(vararg command: String, timeoutMs: Long = 8_000): String = runCatching {
         val process = ProcessBuilder(*command).redirectErrorStream(true).start()
-        val text = process.inputStream.bufferedReader().use { it.readText() }
-        if (!process.waitFor(8, TimeUnit.SECONDS)) process.destroyForcibly()
-        text
+        // Çıktı ayrı iş parçacığında okunur: burada okunsaydı takılan komutta süre sınırına hiç gelinmezdi.
+        val output = CompletableFuture<String>()
+        thread(isDaemon = true, name = "ultimatelink-wol-check") {
+            runCatching { process.inputStream.bufferedReader().use { it.readText() } }
+                .fold(output::complete, output::completeExceptionally)
+        }
+        try {
+            output.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } finally {
+            process.destroyForcibly() // Bitmiş süreçte etkisizdir.
+        }
     }.getOrDefault("")
 }

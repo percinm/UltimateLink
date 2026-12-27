@@ -9,18 +9,13 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * java.awt.Robot ile fare ve klavye enjeksiyonu.
- * Notlar: macOS'ta Accessibility izni gerekir; Windows'ta yönetici (UAC) pencerelerine ve kilit
- * ekranına girdi gönderilemez; Wayland'de çalışmaz.
- */
-/**
  * Yakalanan ve fareyle kontrol edilen ekran aynı olmalı. İndeks ULTIMATELINK_SCREEN ortam
  * değişkeniyle (0, 1, ...) değiştirilebilir; varsayılan 0.
  */
 internal object HostScreen {
     val index: Int = System.getenv("ULTIMATELINK_SCREEN")?.toIntOrNull() ?: 0
 
-    fun bounds(): java.awt.Rectangle {
+    fun bounds(): Rectangle {
         val devices = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
         val device = devices.getOrNull(index.coerceIn(0, (devices.size - 1).coerceAtLeast(0)))
             ?: GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
@@ -28,9 +23,13 @@ internal object HostScreen {
     }
 }
 
+/**
+ * java.awt.Robot ile fare ve klavye enjeksiyonu.
+ * Notlar: macOS'ta Accessibility izni gerekir; Windows'ta yönetici (UAC) pencerelerine ve kilit
+ * ekranına girdi gönderilemez; Wayland'de çalışmaz.
+ */
 private class JvmInputInjector : InputInjector {
     private val robot = Robot()
-    private val isMac = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
 
     override val supportsTouchpad: Boolean get() = true
 
@@ -49,24 +48,61 @@ private class JvmInputInjector : InputInjector {
             fx = current.x.toDouble()
             fy = current.y.toDouble()
         }
-        val screens = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
-            .map { it.defaultConfiguration.bounds }
-        val minX = screens.minOfOrNull { it.x } ?: 0
-        val minY = screens.minOfOrNull { it.y } ?: 0
-        val maxX = screens.maxOfOrNull { it.x + it.width } ?: Int.MAX_VALUE
-        val maxY = screens.maxOfOrNull { it.y + it.height } ?: Int.MAX_VALUE
-        fx = (fx + dx).coerceIn(minX.toDouble(), (maxX - 1).toDouble())
-        fy = (fy + dy).coerceIn(minY.toDouble(), (maxY - 1).toDouble())
+        val area = desktopArea()
+        fx = (fx + dx).coerceIn(area.x.toDouble(), (area.x + area.width - 1).toDouble())
+        fy = (fy + dy).coerceIn(area.y.toDouble(), (area.y + area.height - 1).toDouble())
         val x = fx.roundToInt()
         val y = fy.roundToInt()
         robot.mouseMove(x, y)
         lastSet = Point(x, y)
     }
 
+    private var area = Rectangle()
+    private var areaReadAt = 0L
+
+    /** Tüm ekranların birleşimi. Ekran listesi her fare olayında sorulmasın diye bir saniye saklanır. */
+    private fun desktopArea(): Rectangle {
+        val now = System.nanoTime()
+        if (area.isEmpty || now - areaReadAt > 1_000_000_000L) {
+            area = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
+                .map { it.defaultConfiguration.bounds }
+                .reduceOrNull { all, next -> all.union(next) } ?: Rectangle(0, 0, 1, 1)
+            areaReadAt = now
+        }
+        return area
+    }
+
+    /** Şu an basılı tutulan düğmeler: oturum koparsa [releaseAll] bırakır. */
+    private val heldButtons = java.util.Collections.synchronizedSet(mutableSetOf<PointerButton>())
+
+    private fun press(button: PointerButton) {
+        heldButtons += button
+        robot.mousePress(buttonMask(button))
+    }
+
+    private fun release(button: PointerButton) {
+        robot.mouseRelease(buttonMask(button))
+        heldButtons -= button
+    }
+
+    private val keys = KeyHolder(robot::keyPress, robot::keyRelease)
+
+    override val supportsHeldKeys: Boolean get() = true
+
+    override fun holdKey(key: ShortcutKey, down: Boolean, shift: Boolean) {
+        val code = keyCode(key)
+        if (down) keys.press(code, shift) else keys.release(code)
+    }
+
+    override fun releaseAll() {
+        keys.releaseAll()
+        for (button in PointerButton.entries) if (button in heldButtons) runCatching { release(button) }
+    }
+
     override fun button(action: PointerAction, button: PointerButton) {
         when (action) {
-            PointerAction.DOWN -> robot.mousePress(buttonMask(button))
-            PointerAction.UP -> robot.mouseRelease(buttonMask(button))
+            PointerAction.DOWN -> press(button)
+            PointerAction.UP -> release(button)
             else -> Unit
         }
     }
@@ -90,13 +126,16 @@ private class JvmInputInjector : InputInjector {
 
     override fun pressMedia(key: MediaKey) = MediaKeys.press(key) { problemListener?.invoke(it) }
 
-    override fun openService(service: RemoteService): String? = ServiceLauncher.open(service)
+    // Uygulama açmak saniyeler sürebilir: girdi kuyruğu beklemesin, sorun olursa dinleyiciyle bildirilir.
+    override fun openService(service: RemoteService): String? {
+        ServiceLauncher.openAsync(service) { problemListener?.invoke(it) }
+        return null
+    }
 
     override fun fullscreen(kind: FullscreenKind) {
-        val mac = System.getProperty("os.name").orEmpty().lowercase().let { "mac" in it || "darwin" in it }
         val keys = when {
             kind == FullscreenKind.VIDEO -> intArrayOf(KeyEvent.VK_F)
-            mac -> intArrayOf(KeyEvent.VK_CONTROL, KeyEvent.VK_META, KeyEvent.VK_F)
+            HostOs.isMac -> intArrayOf(KeyEvent.VK_CONTROL, KeyEvent.VK_META, KeyEvent.VK_F)
             else -> intArrayOf(KeyEvent.VK_F11)
         }
         keys.forEach { robot.keyPress(it) }
@@ -114,11 +153,11 @@ private class JvmInputInjector : InputInjector {
                 // Önce imleç gerçekten oraya varsın: macOS ve bazı Windows uygulamaları, taşıma olayını görmeden gelen
                 // basışı eski konuma ya da hiç saymaz (özellikle çift tıkta).
                 robot.delay(CLICK_SETTLE_MS)
-                robot.mousePress(buttonMask(event.button))
+                press(event.button)
             }
             PointerAction.UP -> {
                 robot.delay(CLICK_SETTLE_MS)
-                robot.mouseRelease(buttonMask(event.button))
+                release(event.button)
             }
             PointerAction.SCROLL -> {
                 val notches = event.scrollY.roundToInt()
@@ -139,13 +178,14 @@ private class JvmInputInjector : InputInjector {
             pressKey(SpecialKey.ENTER)
             return
         }
+        keys.releaseShift() // Yoksa Ctrl+V, Ctrl+Shift+V olur.
         // Bu geçici pano değişikliği otomatik pano eşitlemesine karşı tarafa gitmesin.
         ClipboardSync.paused = true
         try {
             val clipboard = Toolkit.getDefaultToolkit().systemClipboard
             val previous = runCatching { clipboard.getContents(null) }.getOrNull()
             clipboard.setContents(StringSelection(text.take(MAX_TEXT_LENGTH)), null)
-            val modifier = if (isMac) KeyEvent.VK_META else KeyEvent.VK_CONTROL
+            val modifier = if (HostOs.isMac) KeyEvent.VK_META else KeyEvent.VK_CONTROL
             robot.keyPress(modifier)
             robot.keyPress(KeyEvent.VK_V)
             robot.keyRelease(KeyEvent.VK_V)
@@ -158,35 +198,20 @@ private class JvmInputInjector : InputInjector {
     }
 
     override fun pressKey(key: SpecialKey) {
-        val code = when (key) {
-            SpecialKey.ENTER -> KeyEvent.VK_ENTER
-            SpecialKey.BACKSPACE -> KeyEvent.VK_BACK_SPACE
-            SpecialKey.DELETE -> KeyEvent.VK_DELETE
-            SpecialKey.TAB -> KeyEvent.VK_TAB
-            SpecialKey.ESCAPE -> KeyEvent.VK_ESCAPE
-            SpecialKey.UP -> KeyEvent.VK_UP
-            SpecialKey.DOWN -> KeyEvent.VK_DOWN
-            SpecialKey.LEFT -> KeyEvent.VK_LEFT
-            SpecialKey.RIGHT -> KeyEvent.VK_RIGHT
-            SpecialKey.HOME -> KeyEvent.VK_HOME
-            SpecialKey.END -> KeyEvent.VK_END
-            SpecialKey.PAGE_UP -> KeyEvent.VK_PAGE_UP
-            SpecialKey.PAGE_DOWN -> KeyEvent.VK_PAGE_DOWN
-            SpecialKey.SPACE -> KeyEvent.VK_SPACE
-        }
+        val code = keyCode(key.toShortcutKey())
         robot.keyPress(code)
         robot.keyRelease(code)
     }
 
     override fun pressShortcut(shortcut: RemoteShortcutEvent): Boolean {
-        val metaCode = if (isMac) KeyEvent.VK_META else KeyEvent.VK_WINDOWS
+        keys.releaseShift()
         val modifiers = buildList {
             if (shortcut.ctrl) add(KeyEvent.VK_CONTROL)
             if (shortcut.alt) add(KeyEvent.VK_ALT)
             if (shortcut.shift) add(KeyEvent.VK_SHIFT)
             if (shortcut.meta && shortcut.key != ShortcutKey.META) add(metaCode)
         }
-        val code = if (shortcut.key == ShortcutKey.META) metaCode else shortcutCode(shortcut.key)
+        val code = keyCode(shortcut.key)
         val pressed = ArrayList<Int>()
         try {
             for (m in modifiers) { robot.keyPress(m); pressed += m }
@@ -200,7 +225,9 @@ private class JvmInputInjector : InputInjector {
         return true
     }
 
-    private fun shortcutCode(key: ShortcutKey): Int {
+    private val metaCode get() = if (HostOs.isMac) KeyEvent.VK_META else KeyEvent.VK_WINDOWS
+
+    private fun keyCode(key: ShortcutKey): Int {
         val name = key.name
         return when {
             name.length == 1 -> KeyEvent.VK_A + (name[0] - 'A')
@@ -208,6 +235,7 @@ private class JvmInputInjector : InputInjector {
             name.startsWith("F") && name.length <= 3 && name.drop(1).all { it.isDigit() } ->
                 KeyEvent.VK_F1 + (name.drop(1).toInt() - 1).coerceIn(0, 11)
             else -> when (key) {
+                ShortcutKey.META -> metaCode
                 ShortcutKey.ENTER -> KeyEvent.VK_ENTER
                 ShortcutKey.BACKSPACE -> KeyEvent.VK_BACK_SPACE
                 ShortcutKey.DELETE -> KeyEvent.VK_DELETE

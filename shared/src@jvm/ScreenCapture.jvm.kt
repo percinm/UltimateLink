@@ -13,6 +13,8 @@ import java.io.ByteArrayOutputStream
 import javax.imageio.IIOImage
 import javax.imageio.ImageIO
 import javax.imageio.ImageWriteParam
+import javax.imageio.ImageWriter
+import javax.imageio.stream.MemoryCacheImageOutputStream
 
 /**
  * java.awt.Robot ile birincil ekranı yakalar.
@@ -21,6 +23,7 @@ import javax.imageio.ImageWriteParam
  */
 private class JvmScreenCapturer : ScreenCapturer {
     private val robot = Robot()
+    private val encoder = JpegEncoder()
 
     /** Son yakalanan karenin ham pikselleri: ekran değişmediyse yeniden kodlayıp göndermeyiz. */
     private var previousPixels: IntArray? = null
@@ -36,16 +39,32 @@ private class JvmScreenCapturer : ScreenCapturer {
             val pointer = runCatching { java.awt.MouseInfo.getPointerInfo()?.location }.getOrNull()
             val unchanged = pixels != null && previousPixels?.contentEquals(pixels) == true &&
                 pointer == previousPointer
-            previousPixels = pixels?.copyOf() // İmleç çizimi ham pikseli bozacağından kopya tutulur.
+            previousPixels = pixels
             previousPointer = pointer
             if (unchanged && !force) return@withContext null
-            if (pointer != null) drawCursor(raw, pointer.x - bounds.x, pointer.y - bounds.y)
-            val frame = scaleDown(raw, maxWidth)
-            EncodedFrame(frame.width, frame.height, encodeJpeg(frame, quality))
+            // İmleç karenin üstüne çizilir, kodlamadan sonra altındaki pikseller geri konur: sonraki karşılaştırma ham
+            // görüntüyle yapılır ve tüm ekranı kopyalamak gerekmez.
+            val cursorArea = pointer?.let { cursorArea(raw, it.x - bounds.x, it.y - bounds.y) }
+            val underCursor = cursorArea?.let { raw.getRGB(it.x, it.y, it.width, it.height, null, 0, it.width) }
+            try {
+                if (pointer != null) drawCursor(raw, pointer.x - bounds.x, pointer.y - bounds.y)
+                val frame = scaleDown(raw, maxWidth)
+                EncodedFrame(frame.width, frame.height, encoder.encode(frame, quality))
+            } finally {
+                if (cursorArea != null) {
+                    raw.setRGB(cursorArea.x, cursorArea.y, cursorArea.width, cursorArea.height, underCursor, 0, cursorArea.width)
+                }
+            }
         }
 
-    override fun close() = Unit
+    override fun close() = encoder.close()
 }
+
+/** [drawCursor]'ın değiştirebileceği alan (kenar yumuşatma payıyla), görüntüye kırpılmış; boşsa `null`. */
+private fun cursorArea(image: BufferedImage, x: Int, y: Int): java.awt.Rectangle? =
+    java.awt.Rectangle(x - 2, y - 2, 18, 25)
+        .intersection(java.awt.Rectangle(0, 0, image.width, image.height))
+        .takeUnless { it.isEmpty }
 
 private fun drawCursor(image: BufferedImage, x: Int, y: Int) {
     if (x < 0 || y < 0 || x >= image.width || y >= image.height) return
@@ -80,22 +99,38 @@ private fun scaleDown(source: BufferedImage, maxWidth: Int): BufferedImage {
     return scaled
 }
 
-private fun encodeJpeg(image: BufferedImage, quality: Float): ByteArray {
-    val writer = ImageIO.getImageWritersByFormatName("jpeg").next()
-    val params = writer.defaultWriteParam.apply {
-        compressionMode = ImageWriteParam.MODE_EXPLICIT
-        compressionQuality = quality.coerceIn(0.05f, 1f)
-    }
-    val out = ByteArrayOutputStream()
-    try {
-        ImageIO.createImageOutputStream(out).use { stream ->
-            writer.output = stream
-            writer.write(null, IIOImage(image, null, null), params)
+/** Kareler arasında aynı JPEG yazıcısını kullanır. [close] kodlama sürerken başka iş parçacığından gelebilir. */
+private class JpegEncoder {
+    private var writer: ImageWriter? = null
+    private var closed = false
+
+    @Synchronized
+    fun encode(image: BufferedImage, quality: Float): ByteArray {
+        check(!closed) { "Yakalayıcı kapatıldı" }
+        val active = writer ?: ImageIO.getImageWritersByFormatName("jpeg").next().also { writer = it }
+        val params = active.defaultWriteParam.apply {
+            compressionMode = ImageWriteParam.MODE_EXPLICIT
+            compressionQuality = quality.coerceIn(0.05f, 1f)
         }
-    } finally {
-        writer.dispose()
+        val out = ByteArrayOutputStream(256 * 1024)
+        try {
+            // Bellek akışı: ImageIO varsayılanı her kare için diskte geçici dosya açar.
+            MemoryCacheImageOutputStream(out).use { stream ->
+                active.output = stream
+                active.write(null, IIOImage(image, null, null), params)
+            }
+        } finally {
+            active.reset()
+        }
+        return out.toByteArray()
     }
-    return out.toByteArray()
+
+    @Synchronized
+    fun close() {
+        closed = true
+        writer?.dispose()
+        writer = null
+    }
 }
 
 actual fun createScreenCapturer(): ScreenCapturer? =

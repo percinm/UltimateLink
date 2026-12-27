@@ -8,9 +8,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import org.percin.ultimatelink.net.*
 import org.percin.ultimatelink.protocol.*
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
+import kotlin.concurrent.Volatile
 
 /** Canlılık denetimi: istemci Ping aralığı ile iki tarafın sessizlik zaman aşımları (ms). */
 private const val HEARTBEAT_INTERVAL_MS = 3_000L
@@ -26,6 +24,9 @@ private class ViewerOutcome(val end: ViewerEnd, val peer: DeviceInfo?)
 
 /** Bir istekte PIN için tanınan deneme sayısı. */
 private const val MAX_PIN_ATTEMPTS = 3
+
+/** Kimliği doğrulanmamış istemciye de gidebilir: bağlı cihazın adı yazılmaz. */
+private const val BUSY_REASON = "Cihaz meşgul: başka bir oturum açık"
 
 /**
  * Uygulamanın ağ tarafındaki tek giriş noktası: keşif + gömülü TCP sunucusu + oturum akışı.
@@ -155,6 +156,11 @@ class AppController {
         _inputs.value?.trySend(RemoteKeyEvent(key))
     }
 
+    /** İzleyici tarafı: fiziksel klavye tuşunun basılması/bırakılması. Yalnızca [ActiveSession.heldKeys] ise çağrılır. */
+    fun sendKeyHold(event: RemoteKeyHoldEvent) {
+        _inputs.value?.trySend(event)
+    }
+
     /** İzleyici tarafı: düzenleyici tuşlu kısayol (Ctrl+C, Alt+Tab, Win+D ...). */
     fun sendShortcut(shortcut: RemoteShortcutEvent) {
         _inputs.value?.trySend(shortcut)
@@ -192,7 +198,7 @@ class AppController {
 
     private var reconnectJob: Job? = null
 
-    @kotlin.concurrent.Volatile
+    @Volatile
     private var activeViewer: MediaPeer? = null
 
     private val _audioAvailable = MutableStateFlow(false)
@@ -208,7 +214,7 @@ class AppController {
         activeViewer?.setAudioEnabled(!muted)
     }
 
-    @kotlin.concurrent.Volatile
+    @Volatile
     private var manualDisconnect = false
 
     private val _reconnecting = MutableStateFlow<Reconnecting?>(null)
@@ -257,10 +263,9 @@ class AppController {
         scope.cancel()
     }
 
-    /** Gelen isteğe kullanıcının cevabı. [remember]: bu cihazı hatırla, sonraki istekleri otomatik kabul et. */
-    fun answer(request: IncomingRequest, allow: Boolean, remember: Boolean = false) {
-        request.remember = allow && remember
-        request.decision.complete(allow)
+    /** Kullanıcı gelen isteği reddetti. (Kabul için ayrı bir düğme yoktur: karşı taraf doğru PIN'i girince kabul edilir.) */
+    fun reject(request: IncomingRequest) {
+        request.decision.complete(false)
     }
 
     /** Host PIN'ini girer ([pin] `null` ise vazgeçilir). */
@@ -270,9 +275,12 @@ class AppController {
 
     /** Güvenilen cihazı listeden çıkarır; bir sonraki isteği yeniden onay ister. */
     fun forgetClient(id: String) {
-        val updated = _trusted.value.filterNot { it.id == id }
-        _trusted.value = updated
-        TrustStore.saveClients(updated)
+        saveTrusted(_trusted.value.filterNot { it.id == id })
+    }
+
+    private fun saveTrusted(clients: List<TrustedClient>) {
+        _trusted.value = clients
+        TrustStore.saveClients(clients)
     }
 
     fun disconnect() {
@@ -331,240 +339,257 @@ class AppController {
     }
 
     private suspend fun runViewerSession(host: String, port: Int, mode: SessionMode): ViewerOutcome = coroutineScope {
-            var end = ViewerEnd.NOT_CONNECTED
-            var peerDevice: DeviceInfo? = null
-            _status.value = "$host adresine bağlanılıyor…"
-            var connection: ControlConnection? = null
-            var session: ActiveSession? = null
-            var inputs: Channel<Message>? = null
-            var sender: Job? = null
-            var clip: ClipboardLink? = null
-            var decoder: Job? = null
-            var mediaViewer: MediaPeer? = null
-            var signals: Channel<Message>? = null
-            var rtcWatchdog: Job? = null
-            var audioJob: Job? = null
-            var heartbeat: Job? = null
-            var byeReason: String? = null
-            val rtcConnected = MutableStateFlow(false)
-            // Yalnızca en son kare çözülür: yavaş cihazda eski kareler birikmez.
-            val frames = Channel<Frame>(Channel.CONFLATED)
-            try {
-                ServerLog.add("→ $host:$port bağlanılıyor (${mode.label})")
-                val conn = ControlClient.open(selector, host, port)
-                connection = conn
-                ServerLog.add("→ $host: TCP bağlandı, Hello gönderiliyor")
-                conn.send(Hello(self))
-                var timedOut = false
-                val first = withTimeoutOrNull(8_000) { conn.receive() } ?: run { timedOut = true; null }
-                val rawHello = when {
-                    first is Hello -> first
-                    first is SessionResponse -> error("Cihaz bağlantıyı reddetti: ${first.reason ?: "bilinmeyen neden"}")
-                    timedOut -> error("Cihaz yanıt vermedi (8 sn zaman aşımı: bağlantı kuruldu ama karşı uygulama cevap vermedi)")
-                    else -> error("Cihaz bağlantıyı hemen kapattı (karşı cihazda hata olabilir; orada durum satırına bak)")
+        var end = ViewerEnd.NOT_CONNECTED
+        var peerDevice: DeviceInfo? = null
+        _status.value = "$host adresine bağlanılıyor…"
+        var connection: ControlConnection? = null
+        var session: ActiveSession? = null
+        var inputs: Channel<Message>? = null
+        var sender: Job? = null
+        var clip: ClipboardLink? = null
+        var decoder: Job? = null
+        var mediaViewer: MediaPeer? = null
+        var signals: Channel<Message>? = null
+        var rtcWatchdog: Job? = null
+        var audioJob: Job? = null
+        var heartbeat: Job? = null
+        var qualityJob: Job? = null
+        var byeReason: String? = null
+        val rtcConnected = MutableStateFlow(false)
+        // Yalnızca en son kare çözülür: yavaş cihazda eski kareler birikmez.
+        val frames = Channel<Frame>(Channel.CONFLATED)
+        try {
+            ServerLog.add("→ $host:$port bağlanılıyor (${mode.label})")
+            val conn = ControlClient.open(selector, host, port)
+            connection = conn
+            ServerLog.add("→ $host: TCP bağlandı, Hello gönderiliyor")
+            conn.send(Hello(self))
+            var timedOut = false
+            val first = withTimeoutOrNull(8_000) { conn.receive() } ?: run { timedOut = true; null }
+            val rawHello = when {
+                first is Hello -> first
+                first is SessionResponse -> error("Cihaz bağlantıyı reddetti: ${first.reason ?: "bilinmeyen neden"}")
+                timedOut -> error("Cihaz yanıt vermedi (8 sn zaman aşımı: bağlantı kuruldu ama karşı uygulama cevap vermedi)")
+                else -> error("Cihaz bağlantıyı hemen kapattı (karşı cihazda hata olabilir; orada durum satırına bak)")
+            }
+            val hello = rawHello.copy(device = rawHello.device.sanitizedOrNull() ?: error("Geçersiz cihaz bilgisi"))
+            peerDevice = hello.device
+            ServerLog.add("→ $host: Hello alındı (${hello.device.name}), anahtar değişimi")
+            if (hello.device.protocolVersion != PROTOCOL_VERSION) error("Protokol sürümü uyumsuz")
+            if (mode.allowsInput && hello.canControl == false) {
+                val where = when (hello.device.platform) {
+                    DevicePlatform.ANDROID -> "Ayarlar > Erişilebilirlik > UltimateLink'i açın"
+                    DevicePlatform.MACOS -> "Sistem Ayarları > Gizlilik ve Güvenlik > Erişilebilirlik'te UltimateLink'i açın"
+                    else -> "gerekli izni verin"
                 }
-                val hello = rawHello.copy(device = rawHello.device.sanitizedOrNull() ?: error("Geçersiz cihaz bilgisi"))
-                peerDevice = hello.device
-                ServerLog.add("→ $host: Hello alındı (${hello.device.name}), anahtar değişimi")
-                if (hello.device.protocolVersion != PROTOCOL_VERSION) error("Protokol sürümü uyumsuz")
-                if (mode.allowsInput && hello.canControl == false) {
-                    val where = when (hello.device.platform) {
-                        DevicePlatform.ANDROID -> "Ayarlar > Erişilebilirlik > UltimateLink'i açın"
-                        DevicePlatform.MACOS -> "Sistem Ayarları > Gizlilik ve Güvenlik > Erişilebilirlik'te UltimateLink'i açın"
-                        else -> "gerekli izni verin"
-                    }
-                    error("${hello.device.name} cihazında kontrol izni yok: orada $where, sonra tekrar bağlanın (yalnızca izlemek için İzle modunu kullanabilirsiniz)")
-                }
-                // Bundan sonraki her şey AES-GCM ile şifrelidir; kurulamazsa şifresiz devam edilmez.
-                val channel = conn.secureAsClient()
-                ServerLog.add("→ $host: güvenli kanal kuruldu, oturum isteniyor")
+                error("${hello.device.name} cihazında kontrol izni yok: orada $where, sonra tekrar bağlanın (yalnızca izlemek için İzle modunu kullanabilirsiniz)")
+            }
+            // Bundan sonraki her şey AES-GCM ile şifrelidir; kurulamazsa şifresiz devam edilmez.
+            val channel = conn.secureAsClient()
+            ServerLog.add("→ $host: güvenli kanal kuruldu, oturum isteniyor")
 
-                val savedToken = TrustStore.hostToken(hello.device.id)
-                val proof = if (savedToken != null && hello.challenge != null) {
-                    TrustStore.proof(savedToken, hello.challenge, self.id, mode, channel.binding)
-                } else null
-                conn.send(
-                    SessionRequest(
-                        mode,
-                        webrtc = mode.streamsScreen && isWebRtcViewerSupported(),
-                        trustProof = proof,
-                        quality = AppSettings.streamQuality.value.id,
-                    ),
-                )
-                _status.value = "${hello.device.name} cihazında onay bekleniyor… Güvenlik kodu: ${channel.verificationCode}"
-                var pending: SessionResponse? = null
-                while (pending == null) {
-                    when (val reply = withTimeoutOrNull(120_000) { conn.receive() } ?: error("Onay alınamadı")) {
-                        is SessionResponse -> pending = reply
-                        is PinRequired -> {
-                            // Host ekranında PIN görünür; kullanıcı burada girer. PIN değil, kanala bağlı kanıtı gider.
-                            val prompt = PinPrompt(hello.device, mode, reply.attemptsLeft, channel.verificationCode)
-                            _pinPrompt.value = prompt
-                            _status.value = "${hello.device.name} ekranındaki PIN bekleniyor…"
-                            val pin = try {
-                                prompt.answer.await()
-                            } finally {
-                                _pinPrompt.update { if (it === prompt) null else it }
-                            }
-                            if (pin == null) {
-                                _status.value = "PIN girilmedi, bağlantı iptal edildi"
-                                return@coroutineScope ViewerOutcome(ViewerEnd.NOT_CONNECTED, peerDevice)
-                            }
-                            conn.send(PinAnswer(TrustStore.pinProof(pin, channel.binding)))
+            val savedToken = TrustStore.hostToken(hello.device.id)
+            val proof = if (savedToken != null && hello.challenge != null) {
+                TrustStore.proof(savedToken, hello.challenge, self.id, mode, channel.binding)
+            } else null
+            var sentQuality = AppSettings.streamQuality.value
+            conn.send(
+                SessionRequest(
+                    mode,
+                    webrtc = mode.streamsScreen && isWebRtcViewerSupported(),
+                    trustProof = proof,
+                    quality = sentQuality.id,
+                ),
+            )
+            _status.value = "${hello.device.name} cihazında onay bekleniyor… Güvenlik kodu: ${channel.verificationCode}"
+            var pending: SessionResponse? = null
+            var prompts = 0
+            var interrupted: Message? = null
+            while (pending == null) {
+                val reply = interrupted ?: withTimeoutOrNull(120_000) { conn.receive() } ?: error("Onay alınamadı")
+                interrupted = null
+                when (reply) {
+                    is SessionResponse -> pending = reply
+                    is PinRequired -> {
+                        if (++prompts > MAX_PIN_ATTEMPTS) error("Karşı cihaz çok fazla PIN istedi")
+                        // Host ekranında PIN görünür; kullanıcı burada girer. PIN ağa çıkmaz (bkz. PinExchange).
+                        val prompt = PinPrompt(hello.device, mode, reply.attemptsLeft, channel.verificationCode)
+                        _pinPrompt.value = prompt
+                        _status.value = "${hello.device.name} ekranındaki PIN bekleniyor…"
+                        val pin = try {
+                            prompt.answer.await()
+                        } finally {
+                            _pinPrompt.update { if (it === prompt) null else it }
                         }
-                        else -> Unit
-                    }
-                }
-                val response = pending
-                if (!response.accepted) {
-                    _status.value = "${hello.device.name}: ${response.reason ?: "Reddedildi"}"
-                    return@coroutineScope ViewerOutcome(ViewerEnd.NOT_CONNECTED, peerDevice)
-                }
-
-                // Host "hatırla" dediyse verdiği belirteci sakla: sonraki bağlantılar onay sormadan kabul edilir.
-                response.trustToken?.let { TrustStore.saveHostToken(hello.device.id, it) }
-
-                val active = ActiveSession(hello.device, mode, SessionRole.VIEWER, conn)
-                session = active
-                end = ViewerEnd.ENDED
-                _session.value = active
-                _status.value = "${hello.device.name} ile ${mode.label} oturumu açık"
-
-                if (mode.allowsInput) {
-                    val queue = Channel<Message>(Channel.UNLIMITED)
-                    inputs = queue
-                    _inputs.value = queue
-                    clip = ClipboardLink(scope) { text -> queue.trySend(ClipboardEvent(text)) }
-                    clip?.start()
-                    sender = launch {
-                        try {
-                            for (event in queue) conn.send(event)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Throwable) {
-                            conn.close() // Ana döngü bağlantı kopuşunu görüp oturumu temizler.
+                        if (pin == null) {
+                            _status.value = "PIN girilmedi, bağlantı iptal edildi"
+                            return@coroutineScope ViewerOutcome(ViewerEnd.NOT_CONNECTED, peerDevice)
+                        }
+                        if (!usedPins.claim(pin)) error("Bu PIN daha önce denendi. Yeniden bağlanın ve ekranda görünen yeni PIN'i girin")
+                        val exchange = PinExchange(channel.binding, conn::send) { withTimeoutOrNull(15_000) { conn.receive() } }
+                        when (val result = exchange.client(pin)) {
+                            PinExchange.ClientResult.Ok -> Unit
+                            PinExchange.ClientResult.Mismatch -> error("PIN doğrulanamadı; bağlantıya araya giren biri olabilir")
+                            is PinExchange.ClientResult.Interrupted -> interrupted = result.message ?: error("Cihaz bağlantıyı kapattı")
                         }
                     }
+                    else -> Unit
                 }
+            }
+            val response = pending
+            if (!response.accepted) {
+                _status.value = "${hello.device.name}: ${response.reason ?: "Reddedildi"}"
+                return@coroutineScope ViewerOutcome(ViewerEnd.NOT_CONNECTED, peerDevice)
+            }
 
-                decoder = launch(Dispatchers.Default) {
-                    for (frame in frames) showFrame(frame)
+            // Host "hatırla" dediyse verdiği belirteci sakla: sonraki bağlantılar onay sormadan kabul edilir.
+            response.trustToken?.let { TrustStore.saveHostToken(hello.device.id, it) }
+
+            val active = ActiveSession(
+                hello.device, mode, SessionRole.VIEWER, conn,
+                liveQuality = response.liveQuality,
+                heldKeys = response.heldKeys,
+            )
+            if (!_session.compareAndSet(null, active)) {
+                runCatching { conn.send(Bye("Cihaz meşgul")) }
+                error("Bu cihazda başka bir oturum açık")
+            }
+            session = active
+            end = ViewerEnd.ENDED
+            _status.value = "${hello.device.name} ile ${mode.label} oturumu açık"
+
+            if (mode.allowsInput) {
+                val queue = Channel<Message>(Channel.UNLIMITED)
+                inputs = queue
+                _inputs.value = queue
+                clip = ClipboardLink(scope) { text -> queue.trySend(ClipboardEvent(text)) }.also { it.start() }
+                sender = launch {
+                    for (event in queue) if (!conn.sendOrClose(event)) break
                 }
+            }
 
-                // Faz 3'te burada medya (WebRTC) sinyalleşmesi başlayacak.
-                // Canlılık: 3 sn'de bir Ping; host Pong döner. Bu sürede hiçbir şey gelmezse (Wi-Fi'dan çıkıldı, host kapandı…)
-                // bağlantı ölü sayılır, kapatılır ve (ayar açıksa) yeniden bağlanılır.
-                heartbeat = launch {
-                    while (true) {
-                        delay(HEARTBEAT_INTERVAL_MS)
-                        try {
-                            conn.send(Ping(PlatformStorage.nowMillis()))
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Throwable) {
-                            conn.close()
-                            return@launch
-                        }
+            decoder = launch(Dispatchers.Default) {
+                for (frame in frames) showFrame(frame)
+            }
+
+            if (active.liveQuality) {
+                // Kalite araç çubuğundan ya da Ayarlar'dan değişince (onay beklenirken değişmiş olabilir) host'a bildirilir.
+                qualityJob = launch {
+                    AppSettings.streamQuality.collect { quality ->
+                        if (quality == sentQuality) return@collect
+                        sentQuality = quality
+                        conn.sendOrClose(StreamQualityEvent(quality.id))
                     }
                 }
+            }
+
+            // Canlılık: 3 sn'de bir Ping; host Pong döner. Bu sürede hiçbir şey gelmezse (Wi-Fi'dan çıkıldı, host kapandı…)
+            // bağlantı ölü sayılır, kapatılır ve (ayar açıksa) yeniden bağlanılır.
+            heartbeat = launch {
                 while (true) {
-                    val received = withTimeoutOrNull(VIEWER_SILENCE_TIMEOUT_MS) { conn.receive() }
-                    if (received == null) {
-                        _status.value = "Bağlantı yanıt vermiyor, kesildi"
-                        break
+                    delay(HEARTBEAT_INTERVAL_MS)
+                    if (!conn.sendOrClose(Ping(PlatformStorage.nowMillis()))) break
+                }
+            }
+            while (true) {
+                val received = withTimeoutOrNull(VIEWER_SILENCE_TIMEOUT_MS) { conn.receive() }
+                if (received == null) {
+                    _status.value = "Bağlantı yanıt vermiyor, kesildi"
+                    break
+                }
+                when (val message = received) {
+                    is Frame -> {
+                        // Alındığı anda onayla: host gidiş-dönüş süresinden kaliteyi ayarlar.
+                        frames.trySend(message)
+                        conn.send(FrameAck(message.seq))
                     }
-                    when (val message = received) {
-                        is Frame -> {
-                            // Alındığı anda onayla: host gidiş-dönüş süresinden kaliteyi ayarlar.
-                            frames.trySend(message)
-                            conn.send(FrameAck(message.seq))
+                    is RtcOffer, is RtcIce -> {
+                        if (message is RtcOffer) _streamInfo.value = "WebRTC: teklif alındı, bağlanılıyor…"
+                        val queue = signals ?: signalQueue(conn).also { signals = it }
+                        val viewer = mediaViewer ?: createMediaViewer(
+                            onSignal = { queue.trySend(it) },
+                            onFrame = { image, info ->
+                                _frame.value = image
+                                MediaDiagnostics.setInfo(info)
+                            },
+                            onNativeVideo = { width, height, info ->
+                                _videoSize.value = IntSize(width, height)
+                                MediaDiagnostics.setInfo(info)
+                            },
+                            onState = { state ->
+                                rtcConnected.value = state == MediaState.CONNECTED
+                                _streamInfo.value = when (state) {
+                                    MediaState.CONNECTED -> "WebRTC: bağlandı, video bekleniyor…"
+                                    MediaState.FAILED -> "WebRTC: bağlantı başarısız"
+                                }
+                                if (state == MediaState.FAILED) queue.trySend(RtcFailed("WebRTC bağlantısı kurulamadı"))
+                            },
+                        )?.also {
+                            mediaViewer = it
+                            activeViewer = it
+                            it.setAudioEnabled(!AppSettings.audioMuted.value)
+                            audioJob = scope.launch { it.hasAudio.collect { present -> _audioAvailable.value = present } }
                         }
-                        is RtcOffer, is RtcIce -> {
-                            if (message is RtcOffer) _streamInfo.value = "WebRTC: teklif alındı, bağlanılıyor…"
-                            val queue = signals ?: signalQueue(conn).also { signals = it }
-                            val viewer = mediaViewer ?: createMediaViewer(
-                                onSignal = { queue.trySend(it) },
-                                onFrame = { image, info ->
-                                    _frame.value = image
-                                    MediaDiagnostics.setInfo(info)
-                                },
-                                onNativeVideo = { width, height, info ->
-                                    _videoSize.value = IntSize(width, height)
-                                    MediaDiagnostics.setInfo(info)
-                                },
-                                onState = { state ->
-                                    rtcConnected.value = state == MediaState.CONNECTED
-                                    _streamInfo.value = when (state) {
-                                        MediaState.CONNECTED -> "WebRTC: bağlandı, video bekleniyor…"
-                                        MediaState.FAILED -> "WebRTC: bağlantı başarısız"
-                                    }
-                                    if (state == MediaState.FAILED) queue.trySend(RtcFailed("WebRTC bağlantısı kurulamadı"))
-                                },
-                            )?.also {
-                                mediaViewer = it
-                                activeViewer = it
-                                it.setAudioEnabled(!AppSettings.audioMuted.value)
-                                audioJob = scope.launch { it.hasAudio.collect { present -> _audioAvailable.value = present } }
-                            }
-                            if (viewer == null) {
-                                queue.trySend(RtcFailed("WebRTC başlatılamadı"))
-                            } else {
-                                viewer.handleSignal(message)
-                                if (rtcWatchdog == null) {
-                                    // 10 sn içinde bağlanamazsa host'a JPEG akışına dönmesini söyle.
-                                    rtcWatchdog = launch {
-                                        delay(10_000)
-                                        if (!rtcConnected.value) queue.trySend(RtcFailed("WebRTC zaman aşımı"))
-                                    }
+                        if (viewer == null) {
+                            queue.trySend(RtcFailed("WebRTC başlatılamadı"))
+                        } else {
+                            viewer.handleSignal(message)
+                            if (rtcWatchdog == null) {
+                                // 10 sn içinde bağlanamazsa host'a JPEG akışına dönmesini söyle.
+                                rtcWatchdog = launch {
+                                    delay(10_000)
+                                    if (!rtcConnected.value) queue.trySend(RtcFailed("WebRTC zaman aşımı"))
                                 }
                             }
                         }
-                        is HostNotice -> _hostNotice.value = message.text
-                        is ClipboardEvent -> clip?.onRemote(message.text)
-                        is Ping -> conn.send(Pong(message.ts))
-                        is Bye -> {
-                            byeReason = message.reason
-                            break
-                        }
-                        else -> Unit
                     }
+                    is HostNotice -> _hostNotice.value = message.text
+                    is ClipboardEvent -> clip?.onRemote(message.text)
+                    is Ping -> conn.send(Pong(message.ts))
+                    is Bye -> {
+                        byeReason = message.reason
+                        break
+                    }
+                    else -> Unit
                 }
-                _status.value = byeReason?.let { "Oturum sona erdi: $it" } ?: "Oturum sona erdi"
-                // Bye olmadan kapanma = bağlantı koptu (kullanıcı kendisi kapattıysa değil).
-                if (byeReason == null && !manualDisconnect) end = ViewerEnd.LOST
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                _status.value = "Bağlantı hatası: ${e.message ?: e::class.simpleName}"
-                ServerLog.add("→ $host: HATA ${e::class.simpleName}: ${e.message}")
-                if (session != null && !manualDisconnect) end = ViewerEnd.LOST
-            } finally {
-                if (session != null) {
-                    _frame.value = null
-                    _videoSize.value = null
-                }
-                _hostNotice.value = null
-                _inputs.update { if (it === inputs) null else it }
-                inputs?.close()
-                clip?.stop()
-                sender?.cancel()
-                frames.close()
-                decoder?.cancel()
-                rtcWatchdog?.cancel()
-                audioJob?.cancel()
-                heartbeat?.cancel()
-                mediaViewer?.close()
-                if (activeViewer === mediaViewer) activeViewer = null
-                _audioAvailable.value = false
-                signals?.close()
-                session?.let { clearSession(it) }
-                connection?.close()
             }
-            ViewerOutcome(end, peerDevice)
+            _status.value = byeReason?.let { "Oturum sona erdi: $it" } ?: "Oturum sona erdi"
+            // Bye olmadan kapanma = bağlantı koptu (kullanıcı kendisi kapattıysa değil).
+            if (byeReason == null && !manualDisconnect) end = ViewerEnd.LOST
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            _status.value = "Bağlantı hatası: ${e.describe()}"
+            ServerLog.add("→ $host: HATA ${e::class.simpleName}: ${e.message}")
+            if (session != null && !manualDisconnect) end = ViewerEnd.LOST
+        } finally {
+            if (session != null) {
+                _frame.value = null
+                _videoSize.value = null
+            }
+            _hostNotice.value = null
+            _inputs.update { if (it === inputs) null else it }
+            inputs?.close()
+            clip?.stop()
+            sender?.cancel()
+            frames.close()
+            decoder?.cancel()
+            rtcWatchdog?.cancel()
+            audioJob?.cancel()
+            heartbeat?.cancel()
+            qualityJob?.cancel()
+            mediaViewer?.close()
+            if (activeViewer === mediaViewer) activeViewer = null
+            _audioAvailable.value = false
+            signals?.close()
+            session?.let { clearSession(it) }
+            connection?.close()
+        }
+        ViewerOutcome(end, peerDevice)
     }
 
     /** Bize gelen bir TCP bağlantısını (host tarafı) yönetir. */
-    private suspend fun serve(connection: ControlConnection) {
+    internal suspend fun serve(connection: ControlConnection) {
         var session: ActiveSession? = null
         var streamJob: Job? = null
         var injector: InputInjector? = null
@@ -573,11 +598,14 @@ class AppController {
         var mediaHost: MediaPeer? = null
         var signals: Channel<Message>? = null
         val acks = Channel<Long>(Channel.UNLIMITED)
-        val reportedProblems = mutableSetOf<String>()
+        val inputs = Channel<Message>(INPUT_QUEUE_CAPACITY)
+        var inputJob: Job? = null
+        val reportedProblems = MutableStateFlow<Set<String>>(emptySet())
 
         // Host tarafı sorun bildirimi: durum satırına yazılır ve izleyiciye gönderilir (aynı metin bir kez).
         fun notifyViewer(text: String) {
-            if (!reportedProblems.add(text)) return
+            // Girdi kuyruğu ve medya tuşu iş parçacığından da çağrılır: ekleme atomik.
+            if (text in reportedProblems.getAndUpdate { it + text }) return
             _status.value = text
             scope.launch { runCatching { connection.send(HostNotice(text)) } }
         }
@@ -590,7 +618,27 @@ class AppController {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                notifyViewer("Girdi uygulanamadı: ${e.message ?: e::class.simpleName}")
+                notifyViewer("Girdi uygulanamadı: ${e.describe()}")
+            }
+        }
+
+        // Yetki kontrolü host'ta: her olay applyInput'tan geçer, yalnızca girdiye izin veren oturumda uygulanır.
+        fun handleInput(message: Message) = applyInput {
+            when (message) {
+                is RemotePointerEvent -> injector?.inject(message)
+                is RemoteMoveEvent -> injector?.moveBy(message.dx, message.dy)
+                is RemoteButtonEvent -> injector?.button(message.action, message.button)
+                is RemoteScrollEvent -> injector?.scrollBy(message.amount)
+                is RemoteMediaEvent -> injector?.pressMedia(message.key)
+                is RemoteOpenServiceEvent -> injector?.openService(message.service)?.let { notifyViewer(it) }
+                is RemoteFullscreenEvent -> injector?.fullscreen(message.kind)
+                is RemoteTextEvent -> injector?.typeText(message.text)
+                is RemoteKeyEvent -> injector?.pressKey(message.key)
+                is RemoteKeyHoldEvent -> injector?.holdKey(message.key, message.down, message.shift)
+                is ClipboardEvent -> hostClip?.onRemote(message.text)
+                is RemoteShortcutEvent ->
+                    if (injector?.pressShortcut(message) != true) notifyViewer("Bu cihaz klavye kısayollarını desteklemiyor")
+                else -> Unit
             }
         }
         try {
@@ -632,7 +680,7 @@ class AppController {
                 when (val message = next ?: break) {
                     is SessionRequest -> {
                         if (_session.value != null) {
-                            connection.send(SessionResponse(false, "Cihaz meşgul: ${_session.value?.peer?.name ?: "başka bir oturum"} bağlı"))
+                            connection.send(SessionResponse(false, BUSY_REASON))
                             continue
                         }
                         _status.value = "${peerDevice.name} bağlantı istiyor…"
@@ -653,9 +701,7 @@ class AppController {
                             _status.value = "${hello.device.name} güvenilen cihaz (${known.level.label}): PIN'siz kabul edildi"
                             // Son kullanım günde en fazla bir kez yazılır: 90 günlük süre buradan uzar.
                             if (nowMs - known.lastUsed > TrustStore.TOUCH_INTERVAL_MS) {
-                                val renewed = _trusted.value.map { if (it.id == known.id) it.copy(lastUsed = nowMs) else it }
-                                _trusted.value = renewed
-                                TrustStore.saveClients(renewed)
+                                saveTrusted(_trusted.value.map { if (it.id == known.id) it.copy(lastUsed = nowMs) else it })
                             }
                             UserDecision(allowed = true, remember = false)
                         } else {
@@ -693,48 +739,51 @@ class AppController {
                                 continue
                             }
                         }
-                        if (message.mode == SessionMode.INPUT_ONLY && !newInjector!!.supportsTouchpad) {
+                        if (message.mode == SessionMode.INPUT_ONLY && newInjector?.supportsTouchpad != true) {
                             newCapturer?.close()
                             connection.send(SessionResponse(false, "Bu cihaz görüntüsüz modu (fare ve klavye) desteklemiyor"))
                             continue
                         }
-                        val allowed = true
+                        // PIN beklenirken başka bir oturum açılmış olabilir: yer atomik alınır, alınamazsa hiçbir şey kaydedilmez.
+                        val active = ActiveSession(hello.device, message.mode, SessionRole.HOST, connection)
+                        if (!_session.compareAndSet(null, active)) {
+                            newCapturer?.close()
+                            connection.send(SessionResponse(false, BUSY_REASON))
+                            continue
+                        }
+                        session = active
+                        capturer = newCapturer
+                        injector = newInjector
+                        newInjector?.setProblemListener { text -> notifyViewer(text) }
+                        _status.value = "${hello.device.name} ${message.mode.label} oturumu açtı"
                         var issuedToken: String? = null
-                        if (allowed && decision.remember) {
+                        if (decision.remember) {
                             // Düzey yalnızca istenen yönteme (ve altına) verilir; tanınan cihazda mevcut düzeyle birleşir.
                             val token = known?.token ?: PlatformStorage.newToken()
                             val level = if (known != null && known.level.trustRank > message.mode.trustRank) known.level else message.mode
-                            val updated = _trusted.value.filterNot { it.id == hello.device.id } +
-                                TrustedClient(hello.device.id, hello.device.name, token, level, nowMs)
-                            _trusted.value = updated
-                            TrustStore.saveClients(updated)
+                            saveTrusted(
+                                _trusted.value.filterNot { it.id == hello.device.id } +
+                                    TrustedClient(hello.device.id, hello.device.name, token, level, nowMs),
+                            )
                             issuedToken = token
                         }
-                        val useRtc = allowed && rtcPossible
-                        if (allowed) {
-                            val active = ActiveSession(hello.device, message.mode, SessionRole.HOST, connection)
-                            session = active
-                            capturer = newCapturer
-                            _session.value = active
-                            injector = newInjector
-                            newInjector?.setProblemListener { text -> notifyViewer(text) }
-                            _status.value = "${hello.device.name} ${message.mode.label} oturumu açtı"
-                        }
-                        val response = SessionResponse(
-                            allowed,
-                            if (allowed) null else (decision.reason ?: "Reddedildi"),
-                            webrtc = useRtc,
-                            trustToken = issuedToken,
+                        connection.send(
+                            SessionResponse(
+                                true,
+                                webrtc = rtcPossible,
+                                trustToken = issuedToken,
+                                liveQuality = rtcPossible,
+                                heldKeys = newInjector?.supportsHeldKeys == true,
+                            ),
                         )
-                        // Host reddederken bağlantıyı kapatmış olabilir; o durumda gönderim hatası beklenen bir sondur.
-                        if (allowed) connection.send(response) else runCatching { connection.send(response) }
                         // Medya, SessionResponse gönderildikten SONRA başlar; izleyici ilk mesaj olarak onu bekler.
                         // Görüntüsüz modda hiç medya yok: yalnızca girdi mesajları dinlenir.
-                        if (allowed && message.mode.allowsInput) {
-                            hostClip = ClipboardLink(scope) { text -> connection.send(ClipboardEvent(text)) }
-                            hostClip?.start()
+                        if (message.mode.allowsInput) {
+                            hostClip = ClipboardLink(scope) { text -> connection.send(ClipboardEvent(text)) }.also { it.start() }
+                            // Enjeksiyon engelleyicidir (metin yapıştırma ~120 ms): okuma döngüsü ve Ping yanıtları beklemesin.
+                            inputJob = scope.launch(Dispatchers.IO) { consumeInput(inputs) { handleInput(it) } }
                         }
-                        if (allowed && streams) {
+                        if (streams) {
                             // Ekran Kaydı izni yoksa görüntü eksik gelir (yalnızca duvar kâğıdı); izleyici nedenini bilsin.
                             HostPermissions.screenProblem?.invoke()?.let { text ->
                                 _status.value = text
@@ -742,7 +791,7 @@ class AppController {
                             }
                             val queue = signalQueue(connection)
                             signals = queue
-                            mediaHost = if (useRtc) {
+                            mediaHost = if (rtcPossible) {
                                 // Görüntü kalitesini izleyici seçer; eski sürümden gelen istekte alan yoktur (Dengeli).
                                 MediaTuning.quality = StreamQuality.fromId(message.quality) ?: StreamQuality.BALANCED
                                 createMediaHost(
@@ -764,8 +813,6 @@ class AppController {
                                     break
                                 }
                             }
-                        } else if (!allowed) {
-                            newCapturer?.close()
                         }
                     }
                     is RtcAnswer, is RtcIce -> mediaHost?.handleSignal(message)
@@ -784,21 +831,21 @@ class AppController {
                             }
                         }
                     }
-                    // Yetki kontrolü host'ta: yalnızca onaylanmış, girdiye izin veren oturumda uygulanır.
-                    is RemotePointerEvent -> applyInput { injector?.inject(message) }
-                    is RemoteMoveEvent -> applyInput { injector?.moveBy(message.dx, message.dy) }
-                    is RemoteButtonEvent -> applyInput { injector?.button(message.action, message.button) }
-                    is RemoteScrollEvent -> applyInput { injector?.scrollBy(message.amount) }
-                    is RemoteMediaEvent -> applyInput { injector?.pressMedia(message.key) }
-                    is RemoteOpenServiceEvent -> applyInput {
-                        injector?.openService(message.service)?.let { notifyViewer(it) }
-                    }
-                    is RemoteFullscreenEvent -> applyInput { injector?.fullscreen(message.kind) }
-                    is RemoteTextEvent -> applyInput { injector?.typeText(message.text) }
-                    is RemoteKeyEvent -> applyInput { injector?.pressKey(message.key) }
-                    is ClipboardEvent -> applyInput { hostClip?.onRemote(message.text) }
-                    is RemoteShortcutEvent -> applyInput {
-                        if (injector?.pressShortcut(message) != true) notifyViewer("Bu cihaz klavye kısayollarını desteklemiyor")
+                    // İzinsiz oturumda kuyruğa bile alınmaz (tüketicisi yoktur); asıl denetim yine applyInput'ta.
+                    is RemotePointerEvent, is RemoteMoveEvent, is RemoteButtonEvent, is RemoteScrollEvent, is RemoteMediaEvent,
+                    is RemoteOpenServiceEvent, is RemoteFullscreenEvent, is RemoteTextEvent, is RemoteKeyEvent, is ClipboardEvent,
+                    is RemoteKeyHoldEvent, is RemoteShortcutEvent -> if (session?.mode?.allowsInput == true) inputs.send(message)
+                    is StreamQualityEvent -> {
+                        val quality = StreamQuality.fromId(message.quality)
+                        if (quality != null && session?.mode?.streamsScreen == true) {
+                            MediaTuning.quality = quality
+                            val media = mediaHost
+                            if (media != null) {
+                                media.applyQuality()
+                            } else {
+                                notifyViewer("Uyumlu (JPEG) akışta kalite ağ hızına göre kendiliğinden ayarlanır")
+                            }
+                        }
                     }
                     is FrameAck -> acks.trySend(message.seq)
                     is Ping -> connection.send(Pong(message.ts))
@@ -811,9 +858,16 @@ class AppController {
         } catch (e: Throwable) {
             // Karşı taraf bağlantıyı düşürdü ya da bozuk mesaj gönderdi: bağlantıyı kapatmak yeterli. Ama sessizce
             // yutmayız: sorun durum satırında görünür (örn. şifreleme/protokol hatası, kimlik bilgisi reddi).
-            _status.value = "Gelen bağlantı işlenemedi: ${e.message ?: e::class.simpleName}"
+            _status.value = "Gelen bağlantı işlenemedi: ${e.describe()}"
             ServerLog.add("${connection.remoteHost}: HATA ${e::class.simpleName}: ${e.message}")
         } finally {
+            // Çalışan enjeksiyon bitsin, sonra basılı kalan düğme ve tuşlar bırakılsın; oturum yeri ancak bundan sonra boşalır.
+            inputs.cancel()
+            inputJob?.let { job ->
+                job.cancel()
+                withContext(NonCancellable) { withTimeoutOrNull(2_000) { job.join() } }
+            }
+            injector?.let { runCatching { it.releaseAll() } }
             hostClip?.stop()
             streamJob?.cancel()
             mediaHost?.close()
@@ -824,98 +878,6 @@ class AppController {
                 _status.value = "${it.peer.name} oturumu sona erdi"
             }
             connection.close()
-        }
-    }
-
-    /**
-     * Host tarafı: ekranı yakalayıp kare kare gönderir. İptal edilene ya da bağlantı kopana kadar sürer.
-     *
-     * Üç aşamalı boru hattı: yakalama+kodlama (bu coroutine) → gönderim → ack işleme. Böylece bir
-     * kare ağa giderken sonraki yakalanır. Akış denetimi: en fazla [MAX_IN_FLIGHT] kare onaysız
-     * uçuşta tutulur; ack süresi uzunsa kalite seviyesi düşer, kısaysa yükselir. Ekran değişmediyse
-     * kare gönderilmez; bir süre durağan kalırsa tek bir yüksek kaliteli kare gönderilir.
-     */
-    private suspend fun streamScreen(capturer: ScreenCapturer, connection: ControlConnection, acks: Channel<Long>) {
-        class Sent(val at: TimeMark, val adapt: Boolean)
-        class Outgoing(val frame: EncodedFrame, val adapt: Boolean)
-
-        try {
-            coroutineScope {
-                // Durum, atomik güncellenen akışlarda tutulur: ack ve gönderim ayrı coroutine'lerde çalışır.
-                val level = MutableStateFlow(START_LEVEL)
-                val sent = MutableStateFlow<Map<Long, Sent>>(emptyMap())
-                val ready = Channel<Outgoing>(Channel.CONFLATED) // Her zaman en yeni kare gönderilir.
-
-                // Ack işleme: uçuştaki kareyi düşer, gidiş-dönüş süresine göre seviyeyi ayarlar.
-                launch {
-                    var fastAcks = 0
-                    for (ackSeq in acks) {
-                        val entry = sent.value[ackSeq] ?: continue
-                        sent.update { it - ackSeq }
-                        if (!entry.adapt) continue
-                        val rtt = entry.at.elapsedNow()
-                        if (rtt > SLOW_RTT) {
-                            fastAcks = 0
-                            level.update { (it - 1).coerceAtLeast(0) }
-                        } else if (rtt < FAST_RTT) {
-                            if (++fastAcks >= FAST_ACKS_TO_RAISE) {
-                                fastAcks = 0
-                                level.update { (it + 1).coerceAtMost(QUALITY_LEVELS.lastIndex) }
-                            }
-                        } else {
-                            fastAcks = 0
-                        }
-                    }
-                }
-
-                // Gönderim: numara verir, uçuşa yazar, ikili paket olarak yollar.
-                launch {
-                    var seq = 0L
-                    for (out in ready) {
-                        val id = seq++
-                        sent.update { it + (id to Sent(TimeSource.Monotonic.markNow(), out.adapt)) }
-                        connection.send(Frame(id, out.frame.width, out.frame.height, out.frame.jpeg))
-                    }
-                }
-
-                var idleSince: TimeMark? = null
-                var refined = false
-                while (true) {
-                    val started = TimeSource.Monotonic.markNow()
-
-                    // Pencere doluysa bir ack bekle. Hiç gelmezse (ack göndermeyen izleyici) pencereyi sıfırla.
-                    if (sent.value.size >= MAX_IN_FLIGHT) {
-                        withTimeoutOrNull(1_500) { sent.first { it.size < MAX_IN_FLIGHT } }
-                            ?: sent.update { emptyMap() }
-                        continue
-                    }
-
-                    val current = QUALITY_LEVELS[level.value]
-                    val frame = capturer.capture(current.maxWidth, current.quality, force = false)
-                    if (frame != null) {
-                        idleSince = null
-                        refined = false
-                        ready.send(Outgoing(frame, adapt = true))
-                    } else {
-                        val since = idleSince ?: TimeSource.Monotonic.markNow().also { idleSince = it }
-                        if (!refined && since.elapsedNow() >= STATIC_REFINE_AFTER) {
-                            refined = true
-                            capturer.capture(REFINE_LEVEL.maxWidth, REFINE_LEVEL.quality, force = true)
-                                ?.let { ready.send(Outgoing(it, adapt = false)) }
-                        }
-                    }
-
-                    val wait = FRAME_INTERVAL - started.elapsedNow()
-                    delay(if (wait > 1.milliseconds) wait else 1.milliseconds)
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            // Yakalama ya da gönderme başarısız: bağlantıyı kapat, serve() döngüsü sonlanıp oturumu temizler.
-            connection.close()
-        } finally {
-            capturer.close()
         }
     }
 
@@ -939,13 +901,7 @@ class AppController {
         if (pinLockout.isLockedOut(address)) {
             return UserDecision(false, false, "Çok fazla başarısız deneme. 5 dakika sonra tekrar deneyin")
         }
-        // PIN, platformun güvenli rastgele UUID'lerinden türetilir (kotlin.random güvenli değildir).
-        val seed = Hmac.sha256(PlatformStorage.newToken().encodeToByteArray())
-        var number = 0L
-        for (i in 0 until 4) number = (number shl 8) or (seed[i].toLong() and 0xff)
-        val pin = (number % 1_000_000L).toString().padStart(6, '0')
-
-        val request = IncomingRequest(peer, mode, channel.verificationCode, pin, address)
+        val request = IncomingRequest(peer, mode, channel.verificationCode, MutableStateFlow(PinExchange.newPin()), address)
         // Tek bekleyen istek: yenisi gelince eskisinin penceresini ezmez, meşgul diye reddedilir.
         if (_incoming.compareAndSet(null, request)) PlatformUi.notifyIncomingRequest?.invoke(peer.name)
         if (_incoming.value !== request) {
@@ -964,19 +920,21 @@ class AppController {
                     }
                 }
                 val result = withTimeoutOrNull(90_000) {
+                    val exchange = PinExchange(channel.binding, connection::send, connection::receive)
                     var left = MAX_PIN_ATTEMPTS
-                    var ok = false
-                    while (left > 0 && !ok) {
-                        val answer = connection.receive() ?: break
-                        if (answer !is PinAnswer) continue
-                        ok = TrustStore.sameToken(TrustStore.pinProof(pin, channel.binding), answer.proof)
-                        if (!ok) {
-                            left--
-                            if (left > 0) connection.send(PinRequired(left))
+                    var outcome = PinExchange.HostResult.WRONG
+                    while (left > 0) {
+                        outcome = exchange.host(request.pin.value)
+                        if (outcome != PinExchange.HostResult.WRONG) break
+                        left--
+                        if (left > 0) {
+                            // Her PIN tek denemeliktir: yanlış denemeden öğrenilen hiçbir şey sonrakinde işe yaramaz.
+                            request.pin.value = PinExchange.newPin()
+                            connection.send(PinRequired(left))
                         }
                     }
-                    if (!ok && left == 0) reason = "PIN yanlış"
-                    ok
+                    if (outcome == PinExchange.HostResult.WRONG) reason = "PIN yanlış"
+                    outcome == PinExchange.HostResult.OK
                 }
                 allowed = result == true
                 if (result == null) reason = "PIN zamanında girilmedi"
@@ -984,12 +942,14 @@ class AppController {
             }
         } finally {
             _incoming.update { if (it === request) null else it }
+            // Bozuk paket ya da kopma da (istisna) başarısız sayılır; yoksa kilit bu yolla atlatılabilirdi.
+            if (allowed) pinLockout.clear(address) else pinLockout.recordFailure(address)
         }
-        if (allowed) pinLockout.clear(address) else pinLockout.recordFailure(address)
         return UserDecision(allowed, request.remember, reason)
     }
 
     private val pinLockout = PinLockout()
+    private val usedPins = UsedPins()
 
     /** Sinyalleşme mesajlarını sırayla gönderen kuyruk (teklif ICE adaylarından önce gitmeli). Kapatılınca biter. */
     private fun signalQueue(connection: ControlConnection): Channel<Message> {
@@ -998,6 +958,17 @@ class AppController {
             for (message in queue) runCatching { connection.send(message) }
         }
         return queue
+    }
+
+    /** Gönderilemezse bağlantıyı kapatır ve `false` döner: oturumun ana döngüsü kopuşu görüp temizler. */
+    private suspend fun ControlConnection.sendOrClose(message: Message): Boolean = try {
+        send(message)
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        close()
+        false
     }
 
     private fun clearSession(session: ActiveSession) {
@@ -1010,7 +981,7 @@ class AppController {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            _status.value = "$label başlatılamadı: ${e.message ?: e::class.simpleName}"
+            _status.value = "$label başlatılamadı: ${e.describe()}"
         }
     }
 }

@@ -1,6 +1,7 @@
 package org.percin.ultimatelink
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.percin.ultimatelink.net.ControlConnection
 import org.percin.ultimatelink.protocol.DeviceInfo
 import org.percin.ultimatelink.protocol.SessionMode
@@ -15,6 +16,10 @@ class ActiveSession(
     val mode: SessionMode,
     val role: SessionRole,
     val connection: ControlConnection,
+    /** İzleyici: görüntü kalitesi oturum açıkken değiştirilebilir. */
+    val liveQuality: Boolean = false,
+    /** İzleyici: host tuşu basılı tutabiliyor. */
+    val heldKeys: Boolean = false,
 )
 
 /** Karşı cihazdan gelen, kullanıcı onayı bekleyen oturum isteği. */
@@ -23,8 +28,8 @@ class IncomingRequest(
     val mode: SessionMode,
     /** İki ekranda da görünen 6 haneli kod; farklıysa aradaki biri vardır, reddedilmelidir. */
     val verificationCode: String,
-    /** Host ekranında gösterilen, istemcinin girmesi gereken 6 haneli PIN. */
-    val pin: String,
+    /** Host ekranında gösterilen, istemcinin girmesi gereken 6 haneli PIN. Her yanlış denemede yenilenir. */
+    val pin: MutableStateFlow<String>,
     /** İsteğin geldiği ağ adresi: cihaz adı karşı tarafça bildirilir, adres ise bağlantıdan okunur. */
     val address: String,
     val decision: CompletableDeferred<Boolean> = CompletableDeferred(),

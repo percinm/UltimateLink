@@ -4,7 +4,7 @@ import io.ktor.network.selector.*
 import io.ktor.network.sockets.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.io.Buffer
+import org.percin.ultimatelink.describe
 import org.percin.ultimatelink.localNetworks
 
 /**
@@ -29,7 +29,7 @@ internal object WakeOnLan {
     suspend fun send(selector: SelectorManager, macs: List<String>): String? {
         val packets = macs.mapNotNull { magicPacket(it) }
         if (packets.isEmpty()) return "Geçerli MAC adresi yok"
-        val targets = (localNetworks().filter { it.address.isNotEmpty() }.flatMap { broadcastTargets(it) } + "255.255.255.255").distinct()
+        val targets = allBroadcastTargets(localNetworks().filter { it.address.isNotEmpty() })
         var sent = 0
         var error: String? = null
         try {
@@ -39,14 +39,12 @@ internal object WakeOnLan {
                 repeat(3) { round ->
                     for (target in targets) for (port in WOL_PORTS) for (packet in packets) {
                         try {
-                            val buffer = Buffer()
-                            buffer.write(packet)
-                            socket.send(Datagram(buffer, InetSocketAddress(target, port)))
+                            socket.sendBytes(packet, InetSocketAddress(target, port))
                             sent++
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Throwable) {
-                            error = "$target: ${e.message ?: e::class.simpleName}"
+                            error = "$target: ${e.describe()}"
                         }
                     }
                     if (round < 2) delay(150)
@@ -57,7 +55,7 @@ internal object WakeOnLan {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            return e.message ?: e::class.simpleName
+            return e.describe()
         }
         return if (sent > 0) null else (error ?: "Paket gönderilemedi")
     }

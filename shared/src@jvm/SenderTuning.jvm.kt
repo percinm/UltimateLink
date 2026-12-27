@@ -7,9 +7,12 @@ import org.percin.ultimatelink.net.ServerLog
  * bant yetmediğinde neyin feda edileceği. webrtc-java'nın alan/yöntem adlarına derleme zamanında bağlı değildir
  * (yansıma): sınıf yapısı beklenenden farklıysa uygulama bozulmaz, nedeni tanılamada görünür ve eski davranış sürer.
  */
-internal object SenderTuning {
+internal class SenderTuning(private val sender: Any?) {
+    /** Kütüphanenin kendi önceliği (ilk okumada); öncelik istemeyen profile dönülünce geri yazılır. */
+    private var original: Result<Any?>? = null
+
     /** Sonucu tek satırda döndürür (tanılama için); hiçbir koşulda istisna fırlatmaz. */
-    fun apply(sender: Any?, quality: StreamQuality): String {
+    fun apply(quality: StreamQuality): String {
         if (sender == null) return "gönderici nesnesi yok"
         return try {
             val parameters = sender.javaClass.getMethod("getParameters").invoke(sender) ?: return "parametreler alınamadı"
@@ -22,14 +25,21 @@ internal object SenderTuning {
                 false -> "MAINTAIN_RESOLUTION"
                 null -> null
             }
-            val preferenceSet = preference != null && setEnum(parameters, "degradationPreference", preference)
+            val library = original ?: runCatching { parameters.javaClass.getField("degradationPreference").get(parameters) }.also { original = it }
+            val preferenceSet = if (preference != null) {
+                setEnum(parameters, "degradationPreference", preference)
+            } else {
+                library.isSuccess && runCatching {
+                    parameters.javaClass.getField("degradationPreference").set(parameters, library.getOrNull())
+                }.isSuccess
+            }
 
             val setter = sender.javaClass.methods.firstOrNull { it.name == "setParameters" && it.parameterCount == 1 }
                 ?: return "setParameters yöntemi yok"
             setter.invoke(sender, parameters)
 
             buildString {
-                append(if (bitrateSet > 0) "üst sınır ${quality.maxBitrateBps / 1_000_000} Mbps uygulandı" else "üst sınır alanı bulunamadı")
+                append(if (bitrateSet > 0) "üst sınır ${quality.maxMbps} Mbps uygulandı" else "üst sınır alanı bulunamadı")
                 if (preference != null) append(if (preferenceSet) ", $preference" else ", öncelik ayarlanamadı")
             }
         } catch (e: Throwable) {
@@ -39,8 +49,8 @@ internal object SenderTuning {
     }
 
     /** Sonucu hem medya tanılamasına hem "Bağlantı olayları"na yazar. */
-    fun report(sender: Any?, quality: StreamQuality, stage: String) {
-        val text = "yayın profili ${quality.label} ($stage): ${apply(sender, quality)}"
+    fun report(quality: StreamQuality, stage: String) {
+        val text = "yayın profili ${quality.label} ($stage): ${apply(quality)}"
         MediaDiagnostics.report(text)
         ServerLog.add(text)
     }

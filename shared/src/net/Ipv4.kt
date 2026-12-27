@@ -1,5 +1,9 @@
 package org.percin.ultimatelink.net
 
+import io.ktor.network.sockets.BoundDatagramSocket
+import io.ktor.network.sockets.Datagram
+import io.ktor.network.sockets.SocketAddress
+import kotlinx.io.Buffer
 import org.percin.ultimatelink.LocalNetwork
 
 private const val ALL_BITS = 0xFFFFFFFFL
@@ -38,6 +42,13 @@ fun broadcastTargets(network: LocalNetwork): List<String> {
         formatIpv4((ip and mask) or (mask.inv() and ALL_BITS))
     }.distinct()
 }
+
+/** Tüm ağların yayın hedefleri ve genel yayın adresi. */
+internal fun allBroadcastTargets(networks: List<LocalNetwork>): List<String> =
+    (networks.flatMap { broadcastTargets(it) } + "255.255.255.255").distinct()
+
+internal suspend fun BoundDatagramSocket.sendBytes(bytes: ByteArray, target: SocketAddress) =
+    send(Datagram(Buffer().apply { write(bytes) }, target))
 
 /** Ağdaki taranacak tüm istemci adresleri (kendi adresimiz hariç). */
 fun scanHosts(network: LocalNetwork): List<String> {

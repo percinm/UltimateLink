@@ -81,10 +81,6 @@ internal object TrustStore {
     fun proof(token: String, challenge: String, clientId: String, mode: SessionMode, binding: String): String =
         Hmac.hex(Hmac.hmacSha256(token.encodeToByteArray(), "$challenge|$clientId|${mode.name}|$binding".encodeToByteArray()))
 
-    /** PIN kanıtı: PIN ağa çıkmaz; kanal bağlama değeriyle HMAC alınır. */
-    fun pinProof(pin: String, binding: String): String =
-        Hmac.hex(Hmac.hmacSha256(pin.encodeToByteArray(), "pin|$binding".encodeToByteArray()))
-
     /** Zamanlama farkından bilgi sızdırmayan karşılaştırma. */
     fun sameToken(a: String, b: String): Boolean {
         if (a.length != b.length) return false

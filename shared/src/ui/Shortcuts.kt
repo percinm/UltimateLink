@@ -1,10 +1,5 @@
 package org.percin.ultimatelink.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -13,8 +8,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.unit.dp
 import org.percin.ultimatelink.protocol.*
+import org.percin.ultimatelink.toShortcutKey
 
 /**
  * Ekranda seçili ("yapışkan") düzenleyici tuşlar: bir sonraki tuşa/harfe uygulanır, sonra kapanır.
@@ -32,11 +27,22 @@ class StickyModifiers {
         ctrl = false; alt = false; shift = false; meta = false
     }
 
-    fun make(key: ShortcutKey) = RemoteShortcutEvent(key, ctrl, alt, shift, meta)
-}
+    private fun send(key: ShortcutKey, onShortcut: (RemoteShortcutEvent) -> Unit) {
+        onShortcut(RemoteShortcutEvent(key, ctrl, alt, shift, meta))
+        clear()
+    }
 
-/** [SpecialKey] adları [ShortcutKey] ile birebir aynıdır. */
-fun SpecialKey.toShortcutKey(): ShortcutKey = ShortcutKey.valueOf(name)
+    /** Seçili düzenleyici tuş varsa kısayol olarak gider ve seçim kalkar; yoksa düz tuş. */
+    fun sendKey(key: SpecialKey, onKey: (SpecialKey) -> Unit, onShortcut: (RemoteShortcutEvent) -> Unit) {
+        if (any) send(key.toShortcutKey(), onShortcut) else onKey(key)
+    }
+
+    /** [sendKey] gibi; yalnızca tek harf/rakam/boşluk kısayol olabilir, kalanı metin olarak gider. */
+    fun sendText(text: String, onText: (String) -> Unit, onShortcut: (RemoteShortcutEvent) -> Unit) {
+        val direct = text.singleOrNull()?.let(::charToShortcutKey)
+        if (any && direct != null) send(direct, onShortcut) else onText(text)
+    }
+}
 
 /** Tek karakteri (harf, rakam, boşluk) kısayol tuşuna çevirir; değilse null. */
 fun charToShortcutKey(c: Char): ShortcutKey? = when {
@@ -68,15 +74,44 @@ private val composeToShortcut: Map<Key, ShortcutKey> = buildMap {
 }
 
 /**
+ * Fiziksel klavyede basılı tutulan tuşlar. Bırakmada karakter ve Shift değişmiş olabildiğinden, basışta hangi tuş
+ * gönderildiyse o bırakılır.
+ */
+class HeldKeys(private val send: (RemoteKeyHoldEvent) -> Unit) {
+    private val held = mutableMapOf<Key, ShortcutKey>()
+
+    /** Basış ya da klavyenin yinelemesi. */
+    fun press(key: Key, mapped: ShortcutKey, shift: Boolean) {
+        val previous = held.put(key, mapped)
+        if (previous != null && previous != mapped) send(RemoteKeyHoldEvent(previous, down = false))
+        send(RemoteKeyHoldEvent(mapped, down = true, shift = shift))
+    }
+
+    /** Tuş buradan basılmadıysa `false`. */
+    fun release(key: Key): Boolean {
+        send(RemoteKeyHoldEvent(held.remove(key) ?: return false, down = false))
+        return true
+    }
+
+    fun releaseAll() = held.keys.toList().forEach { release(it) }
+}
+
+/**
  * Uzak ekrana odaklıyken gelen fiziksel klavye olayını host'a gidecek şeye çevirir.
  * Ctrl/Alt/Cmd basılıysa kısayol, değilse özel tuş, harf/rakam/boşluk ya da (Türkçe dahil) yazılan metin.
+ * [held] verilirse (host destekliyorsa) düzenleyicisiz tuşlar bırakılana kadar basılı kalır.
  * Cmd (Mac) host'ta Win tuşudur. İşlendiyse true (olay tüketilir).
  */
 fun KeyEvent.forward(
+    held: HeldKeys?,
     onShortcut: (RemoteShortcutEvent) -> Unit,
     onText: (String) -> Unit,
 ): Boolean {
+    if (type == KeyEventType.KeyUp) return held?.release(key) ?: false
     if (type != KeyEventType.KeyDown) return false
+    fun plain(target: ShortcutKey, shift: Boolean) {
+        if (held != null) held.press(key, target, shift) else onShortcut(RemoteShortcutEvent(target, shift = shift))
+    }
     val mapped = composeToShortcut[key]
     val ctrl = isCtrlPressed
     val alt = isAltPressed
@@ -93,7 +128,7 @@ fun KeyEvent.forward(
         return true
     }
     if (mapped != null && mapped.isNonPrinting) {
-        onShortcut(RemoteShortcutEvent(mapped, shift = isShiftPressed))
+        plain(mapped, isShiftPressed)
         return true
     }
     if (char != null) {
@@ -101,7 +136,7 @@ fun KeyEvent.forward(
         // karakterler (Türkçe harfler, noktalama) klavye düzeninden bağımsız olsun diye metin olarak gider.
         val direct = if (char.code < 128) charToShortcutKey(char) else null
         if (direct != null) {
-            onShortcut(RemoteShortcutEvent(direct, shift = isShiftPressed && char != ' '))
+            plain(direct, isShiftPressed && char != ' ')
         } else {
             onText(char.toString())
         }
@@ -130,10 +165,7 @@ fun ShortcutBar(
     val metaLabel = if (hostMac) "Cmd" else "Win"
     // Pano kısayolları host'un kendi geleneğine göre gider: macOS'ta Cmd+C, diğerlerinde Ctrl+C.
     fun primary(key: ShortcutKey) = RemoteShortcutEvent(key, ctrl = !hostMac, meta = hostMac)
-    Row(
-        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+    ScrollingRow(modifier) {
         FilterChip(selected = sticky.ctrl, onClick = { sticky.ctrl = !sticky.ctrl }, label = { Text("Ctrl") })
         FilterChip(selected = sticky.alt, onClick = { sticky.alt = !sticky.alt }, label = { Text("Alt") })
         FilterChip(selected = sticky.shift, onClick = { sticky.shift = !sticky.shift }, label = { Text("Shift") })

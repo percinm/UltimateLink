@@ -2,7 +2,7 @@ package org.percin.ultimatelink
 
 /**
  * Görüntü kalitesi profili. İzleyici (görüntüyü alan cihaz) seçer, `SessionRequest.quality` ile host'a gider;
- * host WebRTC göndericisini ona göre kurar. Seçim bir sonraki bağlantıda geçerli olur.
+ * host WebRTC göndericisini ona göre kurar. Oturum açıkken değişirse `StreamQualityEvent` ile hemen uygulanır.
  *
  * Neden gerekli: libwebrtc tek bir video akışı için, uygulama bir üst sınır vermedikçe 960×540 üstünde yaklaşık
  * 2,5 Mbps'de durur. `PeerConnection.setBitrate` yalnızca bağlantı tahmincisinin sınırını açar, akışın kendi sınırını açmaz;
@@ -42,12 +42,16 @@ enum class StreamQuality(
     HIGH(
         id = "high",
         label = "Yüksek kalite",
-        detail = "İyi Wi-Fi ya da kablo için: en çok 24 Mbps, çözünürlük korunur. Hareketli sahnelerde en az bloklaşma; ağ yetmezse kare hızı düşebilir.",
+        detail = "İyi Wi-Fi ya da kablo için: en çok 40 Mbps, çözünürlük korunur. Hareketli sahnelerde en az bloklaşma; ağ yetmezse kare hızı düşebilir.",
         startBitrateBps = 8_000_000,
-        maxBitrateBps = 24_000_000,
+        maxBitrateBps = 40_000_000,
         keepFramerate = false,
     ),
     ;
+
+    /** Gösterim için, Mbps. */
+    val startMbps: Int get() = startBitrateBps / 1_000_000
+    val maxMbps: Int get() = maxBitrateBps / 1_000_000
 
     companion object {
         fun fromId(id: String?): StreamQuality? = entries.firstOrNull { it.id == id }

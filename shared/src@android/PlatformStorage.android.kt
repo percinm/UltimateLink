@@ -1,7 +1,6 @@
 package org.percin.ultimatelink
 
 import android.content.Context
-import java.util.*
 
 actual object PlatformStorage {
     private val preferences
@@ -19,5 +18,5 @@ actual object PlatformStorage {
 
     actual fun nowMillis(): Long = System.currentTimeMillis()
 
-    actual fun newToken(): String = (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "")
+    actual fun newToken(): String = randomToken()
 }

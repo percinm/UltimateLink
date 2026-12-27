@@ -6,34 +6,33 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
-/** PIN denemelerini adres başına sınırlar: 5 dakika içinde 3 başarısız denemeden sonra o adres kilitlenir. */
-internal class PinLockout {
-    private class Failure(val count: Int, val since: TimeMark)
+/**
+ * Başarısız PIN isteklerini sınırlar: 5 dakika içinde aynı adresten 3, tüm adreslerden toplam 10. Toplam sınır, ağda çok
+ * sayıda adres kullanan birini durdurur. Güvenilen cihazlar PIN sormadığından bundan etkilenmez.
+ */
+internal class PinLockout(private val clock: TimeSource = TimeSource.Monotonic) {
+    private class Failure(val address: String, val at: TimeMark)
 
-    private val failures = MutableStateFlow<Map<String, Failure>>(emptyMap())
+    private val failures = MutableStateFlow<List<Failure>>(emptyList())
 
     fun isLockedOut(address: String): Boolean {
-        val failure = failures.value[address] ?: return false
-        if (failure.since.elapsedNow() > WINDOW) {
-            failures.update { it - address }
-            return false
-        }
-        return failure.count >= MAX_FAILURES
+        val recent = failures.value.filter { it.at.elapsedNow() <= WINDOW }
+        return recent.size >= MAX_TOTAL || recent.count { it.address == address } >= MAX_PER_ADDRESS
     }
 
     fun recordFailure(address: String) {
-        failures.update { map ->
-            val old = map[address]?.takeIf { it.since.elapsedNow() <= WINDOW }
-            map + (address to Failure((old?.count ?: 0) + 1, old?.since ?: TimeSource.Monotonic.markNow()))
+        failures.update { list ->
+            (list.filter { it.at.elapsedNow() <= WINDOW } + Failure(address, clock.markNow())).takeLast(MAX_TOTAL)
         }
     }
 
     fun clear(address: String) {
-        failures.update { it - address }
+        failures.update { list -> list.filterNot { it.address == address } }
     }
 
-    private companion object {
+    companion object {
         val WINDOW = 5.minutes
-        const val MAX_FAILURES = 3
+        const val MAX_PER_ADDRESS = 3
+        const val MAX_TOTAL = 10
     }
 }
