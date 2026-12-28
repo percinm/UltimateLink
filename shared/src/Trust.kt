@@ -18,6 +18,8 @@ data class TrustedClient(
     val level: SessionMode = SessionMode.VIEW,
     /** Son başarılı kullanım (Unix ms). [TrustStore.TRUST_TTL_MS] boyunca kullanılmayan kayıt geçersiz sayılır. */
     val lastUsed: Long = 0,
+    /** Açıksa kullanılmasa da süresi dolmaz; yalnızca elle kaldırılır. */
+    val neverExpires: Boolean = false,
 )
 
 /**
@@ -31,6 +33,9 @@ internal object TrustStore {
     private const val DEVICE_ID_KEY = "device_id"
     private const val CLIENTS_KEY = "trusted_clients"
     private const val HOST_TOKENS_KEY = "host_tokens"
+
+    /** Eski sürümlerdeki, tüm cihazlara birden uygulanan ayar; ilk okumada kayıtlara aktarılır. */
+    private const val LEGACY_NEVER_EXPIRES_KEY = "setting.trustNeverExpires"
 
     private val clientsSerializer = ListSerializer(TrustedClient.serializer())
     private val tokensSerializer = MapSerializer(String.serializer(), String.serializer())
@@ -48,16 +53,20 @@ internal object TrustStore {
     const val TOUCH_INTERVAL_MS = 24L * 60 * 60 * 1000
 
     fun isFresh(client: TrustedClient, now: Long): Boolean =
-        AppSettings.trustNeverExpires.value || client.lastUsed <= 0 || now - client.lastUsed <= TRUST_TTL_MS
+        client.neverExpires || client.lastUsed <= 0 || now - client.lastUsed <= TRUST_TTL_MS
 
-    /** Süresi dolanlar atılır; zamanı hiç yazılmamış (eski sürüm) kayıtlar bugünden başlatılır. */
+    /** Süresi dolanlar atılır; zamanı hiç yazılmamış (eski sürüm) kayıtlar bugünden başlatılır. Eski genel "süre dolmasın" ayarı kayıtlara aktarılır. */
     fun loadClients(): List<TrustedClient> {
         val raw = runCatching {
             ProtocolJson.decodeFromString(clientsSerializer, PlatformStorage.getSecret(CLIENTS_KEY) ?: "[]")
         }.getOrDefault(emptyList())
         val now = PlatformStorage.nowMillis()
-        val kept = raw.filter { isFresh(it, now) }.map { if (it.lastUsed <= 0) it.copy(lastUsed = now) else it }
+        val legacyNeverExpires = PlatformStorage.getString(LEGACY_NEVER_EXPIRES_KEY) == "true"
+        val kept = raw.map { if (legacyNeverExpires) it.copy(neverExpires = true) else it }
+            .filter { isFresh(it, now) }
+            .map { if (it.lastUsed <= 0) it.copy(lastUsed = now) else it }
         if (kept != raw) saveClients(kept)
+        if (legacyNeverExpires) PlatformStorage.putString(LEGACY_NEVER_EXPIRES_KEY, "false")
         return kept
     }
 

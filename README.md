@@ -125,7 +125,8 @@ Xcode kurulu bir Mac gerekir: `./kotlin run -m iosApp`
 
 Her seferinde PIN girmemek için karşı cihazdaki pencerede PIN girilmeden önce **Bu cihazı hatırla**'yı işaretle. Bu izin
 seçtiğin yöntemi ve altındakileri kapsar: Kontrol hepsini, Görüntüsüz izlemeyi de, İzle yalnızca izlemeyi. 90 gün
-kullanılmazsa düşer, Ayarlar'dan istediğin an kaldırılabilir.
+kullanılmazsa düşer. Ayarlar > **Güvenilen cihazlar** altında bu süreyi her cihaz için ayrı ayrı kapatabilir, cihazı
+istediğin an kaldırabilirsin.
 
 İki cihazda da güncel sürüm olmalı: protokolü farklı olan eski sürümler bağlanamaz.
 

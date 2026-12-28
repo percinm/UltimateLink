@@ -99,13 +99,6 @@ object AppSettings {
 
     fun setHostAudioDevice(name: String) = hostAudioDeviceSetting.set(name)
 
-    private val trustNeverExpiresSetting = flag("setting.trustNeverExpires", default = false)
-
-    /** Güvenilen cihazların 90 günlük süresi dolmasın (kapalıyken kullanılmayan kayıtlar 90 günde silinir). */
-    val trustNeverExpires: StateFlow<Boolean> = trustNeverExpiresSetting.flow
-
-    fun setTrustNeverExpires(enabled: Boolean) = trustNeverExpiresSetting.set(enabled)
-
     private val fillScreenSetting = flag("setting.fillScreen", default = false)
 
     /** Uzak ekran, izleme ekranına tam sığsın (siyah kenarlı, bozulmadan) ya da kenar kalmayacak şekilde doldursun (kırpılır). */

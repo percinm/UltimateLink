@@ -9,7 +9,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.percin.ultimatelink.AppController
-import org.percin.ultimatelink.AppSettings
+import org.percin.ultimatelink.TrustedClient
 
 /**
  * "Hatırla" denilen cihazlar: bunlardan gelen bağlantı istekleri onay sormadan kabul edilir.
@@ -24,31 +24,39 @@ fun TrustedClientsCard(controller: AppController) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Güvenilen cihazlar", style = MaterialTheme.typography.titleSmall)
             Text(
-                "Bu cihazlar, yanlarında yazan yöntem ve altındakiler için PIN'siz ve izinsiz bağlanır (Kontrol hepsini, Görüntüsüz izlemeyi de kapsar). Süre dolmasın seçili değilse, son kullanımdan 90 gün sonra PIN yeniden istenir.",
+                "Bu cihazlar, yanlarında yazan yöntem ve altındakiler için PIN'siz ve izinsiz bağlanır (Kontrol hepsini, Görüntüsüz izlemeyi de kapsar).",
                 style = MaterialTheme.typography.bodySmall,
             )
-            val neverExpires by AppSettings.trustNeverExpires.collectAsState()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Güven süresi dolmasın", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Switch(checked = neverExpires, onCheckedChange = { AppSettings.setTrustNeverExpires(it) })
-            }
-            if (neverExpires) {
-                Text(
-                    "Dikkat: cihazın çalınır ya da ele geçirilirse güven kaydı kendiliğinden bitmez; gerekirse aşağıdan elle kaldır.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
             clients.forEach { client ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("${client.name} — ${client.level.label}", style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = { controller.forgetClient(client.id) }) { Text("Kaldır") }
-                }
+                HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+                TrustedClientItem(
+                    client = client,
+                    onForget = { controller.forgetClient(client.id) },
+                    onNeverExpires = { controller.setClientNeverExpires(client.id, it) },
+                )
             }
         }
     }
+}
+
+@Composable
+private fun TrustedClientItem(client: TrustedClient, onForget: () -> Unit, onNeverExpires: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "${client.name} — ${client.level.label}",
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onForget) { Text("Kaldır") }
+    }
+    SwitchRow(
+        title = "90 gün kullanılmazsa kaldır",
+        detail = if (client.neverExpires) {
+            "Süresi dolmaz. Bu cihaz çalınır ya da ele geçirilirse kaydı elle kaldırman gerekir."
+        } else {
+            "Son bağlantıdan 90 gün sonra PIN yeniden istenir."
+        },
+        checked = !client.neverExpires,
+        onCheckedChange = { onNeverExpires(!it) },
+    )
 }

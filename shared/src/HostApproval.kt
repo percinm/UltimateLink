@@ -50,14 +50,23 @@ internal class HostApproval(private val context: SessionContext) {
         // Düzey yalnızca istenen yönteme (ve altına) verilir; tanınan cihazda mevcut düzeyle birleşir.
         val token = known?.token ?: PlatformStorage.newToken()
         val level = if (known != null && known.level.trustRank > mode.trustRank) known.level else mode
+        // Süre tercihi yalnızca kanıtı geçerli kayıttan devralınır: kimlik herkese açık olduğundan tek başına yetmez.
+        val neverExpires = known != null && _trusted.value.any { it.id == known.id && it.neverExpires }
         save(
             _trusted.value.filterNot { it.id == device.id } +
-                TrustedClient(device.id, device.name, token, level, PlatformStorage.nowMillis()),
+                TrustedClient(device.id, device.name, token, level, PlatformStorage.nowMillis(), neverExpires),
         )
         return token
     }
 
     fun forget(id: String) = save(_trusted.value.filterNot { it.id == id })
+
+    /** [id] cihazının 90 günlük süresini kapatır ya da açar. Açılınca süre bugünden başlar; kayıt o anda düşmez. */
+    fun setNeverExpires(id: String, enabled: Boolean) = save(
+        _trusted.value.map {
+            if (it.id == id) it.copy(neverExpires = enabled, lastUsed = if (enabled) it.lastUsed else PlatformStorage.nowMillis()) else it
+        },
+    )
 
     private fun save(clients: List<TrustedClient>) {
         _trusted.value = clients

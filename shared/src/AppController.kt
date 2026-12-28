@@ -238,6 +238,9 @@ class AppController {
         approval.forget(id)
     }
 
+    /** Güvenilen cihazın 90 gün kullanılmayınca düşmesini kapatır ([enabled]) ya da yeniden açar. */
+    fun setClientNeverExpires(id: String, enabled: Boolean) = approval.setNeverExpires(id, enabled)
+
     fun disconnect() {
         viewer.manualDisconnect = true
         val current = context.session.value ?: return
