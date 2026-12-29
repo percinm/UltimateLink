@@ -4,6 +4,7 @@ import io.ktor.network.selector.*
 import io.ktor.network.sockets.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import org.percin.ultimatelink.LocalNetwork
 import org.percin.ultimatelink.describe
 import org.percin.ultimatelink.localNetworks
 
@@ -25,18 +26,27 @@ internal object WakeOnLan {
         return packet
     }
 
+    /**
+     * Paketin gideceği adresler: cihazın son bilinen adresi ([host]) ve ağ yayınları. Doğrudan gönderim Wi-Fi içindir:
+     * uyuyan kart ARP sorusunu kendisi yanıtlar, erişim noktası da tek cihaza giden paketi o alana kadar bekletip
+     * yineler; yayın ise tek sefer gönderilir ve kolayca kaçırılır. Yayın, adres değişmişse ya da kart ARP'a yanıt
+     * vermiyorsa gerekir.
+     */
+    internal fun targets(host: String, networks: List<LocalNetwork>): List<String> =
+        (listOf(host).filter { parseIpv4(it) != null } + allBroadcastTargets(networks)).distinct()
+
     /** Verilen MAC adreslerine paket gönderir; en az bir gönderim başarılıysa `null`, değilse hata açıklaması döner. */
-    suspend fun send(selector: SelectorManager, macs: List<String>): String? {
+    suspend fun send(selector: SelectorManager, macs: List<String>, host: String): String? {
         val packets = macs.mapNotNull { magicPacket(it) }
         if (packets.isEmpty()) return "Geçerli MAC adresi yok"
-        val targets = allBroadcastTargets(localNetworks().filter { it.address.isNotEmpty() })
+        val targets = targets(host, localNetworks().filter { it.address.isNotEmpty() })
         var sent = 0
         var error: String? = null
         try {
             val socket = aSocket(selector).udp().bind { broadcast = true }
             try {
-                // UDP kayıp olabilir; kısa aralıklarla üç kez gönderilir.
-                repeat(3) { round ->
+                // UDP kayıp olabilir ve uyuyan Wi-Fi kartı ağı aralıklı dinler; paket birkaç saniyeye yayılarak yinelenir.
+                repeat(ROUNDS) { round ->
                     for (target in targets) for (port in WOL_PORTS) for (packet in packets) {
                         try {
                             socket.sendBytes(packet, InetSocketAddress(target, port))
@@ -47,7 +57,7 @@ internal object WakeOnLan {
                             error = "$target: ${e.describe()}"
                         }
                     }
-                    if (round < 2) delay(150)
+                    if (round < ROUNDS - 1) delay(ROUND_GAP_MS)
                 }
             } finally {
                 socket.close()
@@ -61,4 +71,6 @@ internal object WakeOnLan {
     }
 
     private val WOL_PORTS = listOf(9, 7)
+    private const val ROUNDS = 6
+    private const val ROUND_GAP_MS = 500L
 }

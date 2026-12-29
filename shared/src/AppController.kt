@@ -56,7 +56,7 @@ class AppController {
     /** Uyandırma paketi gönderme sonucu kısa bir süre durum satırında gösterilir. */
     fun wake(device: KnownDevice) {
         scope.launch {
-            val error = WakeOnLan.send(selector, device.macs)
+            val error = WakeOnLan.send(selector, device.macs, device.host)
             if (error != null) {
                 context.status.value = "${device.name} uyandırılamadı: $error"
             } else {
