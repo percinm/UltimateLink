@@ -9,7 +9,7 @@ import kotlin.concurrent.thread
 
 /**
  * Bu bilgisayarın Wake-on-LAN durumunu işletim sisteminden okur (yalnızca okur, hiçbir şeyi değiştirmez).
- * macOS: `pmset -g` içindeki "womp", Windows: ağ kartının "Sihirli paketle uyandır" ayarı (PowerShell),
+ * macOS: `pmset -g` içindeki "womp", Windows: ağ kartının uyandırma ayarı (PowerShell, gerekirse powercfg),
  * Linux: `ethtool` içindeki "Wake-on" (yetki gerektirebilir; okunamazsa bilinmiyor denir).
  */
 object WakeOnLanCheck {
@@ -35,11 +35,31 @@ object WakeOnLanCheck {
         }
     }
 
-    private fun windows(): WakeOnLanStatus {
-        val script = "Get-NetAdapter -Physical | Where-Object { \$_.Status -eq 'Up' } | " +
-            "Get-NetAdapterPowerManagement | ForEach-Object { \$_.Name + '=' + \$_.WakeOnMagicPacket }"
-        val lines = exec("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
-            .lines().map { it.trim() }.filter { "=" in it }
+    /**
+     * Bağlı fiziksel kartları "ad=Enabled/Disabled/..." satırları olarak yazar. Bazı bilgisayarlarda
+     * Get-NetAdapterPowerManagement "Sisteme bağlı bir aygıt çalışmıyor" hatası verir; o zaman Aygıt Yöneticisi'ndeki
+     * "Bu aygıt, bilgisayarı başlatsın" (powercfg) ve sürücünün sihirli paket ayarı birlikte okunur.
+     * Çift tırnak kullanma: komut satırından geçerken kaybolur.
+     */
+    private val windowsScript = """
+        ${'$'}armed = @(powercfg /devicequery wake_armed | ForEach-Object { ${'$'}_.Trim() });
+        Get-NetAdapter -Physical | Where-Object { ${'$'}_.Status -eq 'Up' } | ForEach-Object {
+            ${'$'}state = [string](${'$'}_ | Get-NetAdapterPowerManagement -ErrorAction SilentlyContinue).WakeOnMagicPacket;
+            if (-not ${'$'}state) {
+                ${'$'}magic = [string](${'$'}_ | Get-NetAdapterAdvancedProperty -RegistryKeyword '*WakeOnMagicPacket' -ErrorAction SilentlyContinue).RegistryValue;
+                ${'$'}state = if (${'$'}armed.Count -eq 0) { 'Unknown' }
+                    elseif ((${'$'}armed -contains ${'$'}_.InterfaceDescription) -and (${'$'}magic -ne '0')) { 'Enabled' }
+                    else { 'Disabled' }
+            };
+            ${'$'}_.Name + '=' + ${'$'}state
+        }
+    """.trimIndent().lines().joinToString(" ") { it.trim() }
+
+    private fun windows(): WakeOnLanStatus =
+        windowsStatus(exec("powershell", "-NoProfile", "-NonInteractive", "-Command", windowsScript))
+
+    internal fun windowsStatus(output: String): WakeOnLanStatus {
+        val lines = output.lines().map { it.trim() }.filter { "=" in it }
         if (lines.isEmpty()) {
             return WakeOnLanStatus(null, "Bağlı fiziksel ağ kartı bulunamadı ya da okunamadı. Aygıt Yöneticisi > Ağ kartı > Güç Yönetimi sekmesine bak.")
         }

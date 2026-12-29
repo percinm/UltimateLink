@@ -71,7 +71,7 @@ Roller oturum bazında belirlenir.
 - **Kaydırma çubuğu:** masaüstünde Ana ekran ve Ayarlar'ın sağ kenarında, sürüklenebilir; içerik sığıyorsa gizlenir (`PageScrollbar.kt`). Android ve iOS'ta boştur.
 - **Görüntüsüz: hizmetler ve tam ekran:** touchpad ekranında Netflix, YouTube, Disney+, Prime Video, Apple TV, Exxen, Twitch, Spotify düğmeleri; host uygulama yüklüyse onu (macOS `open -a`, Windows URI şeması), yoksa sitesini varsayılan tarayıcıda açar. İstemci yalnızca hizmet kimliği gönderir (adres/komut gönderilemez). "Tam ekran" = F tuşu (oynatıcı), "Pencere tam ekran" = macOS Ctrl+Cmd+F / diğerleri F11.
 - **Wake-on-LAN:** masaüstü cihazlar MAC adreslerini duyurur (`DeviceInfo.macs`); görülen cihazlar `KnownDevices` ile saklanır, kapalıyken listede "Çevrimdışı" + "Uyandır" (UDP 9/7 yayın, 3 deneme, ardından 3 yeniden tarama). Android/iOS MAC'i uygulamalara vermediği için uyandırılamaz, ama başkalarını uyandırabilir. Cihazda BIOS/OS'ta WoL açık olmalı (çoğunlukla yalnızca kablolu).
-- **Ayarlar > Uzaktan uyandırma:** masaüstünde Wake-on-LAN durumu işletim sisteminden okunup gösterilir (macOS `pmset` womp, Windows `Get-NetAdapterPowerManagement`, Linux `ethtool`); okunamazsa "bilinmiyor" ve nasıl açılacağı yazılır.
+- **Ayarlar > Uzaktan uyandırma:** masaüstünde Wake-on-LAN durumu işletim sisteminden okunup gösterilir (macOS `pmset` womp, Windows `Get-NetAdapterPowerManagement`, hata verirse `powercfg` + sürücü ayarı, Linux `ethtool`); okunamazsa "bilinmiyor" ve nasıl açılacağı yazılır.
 
 
 ## İyileştirme turu (auto-reconnect, arka plan, ses, bölme)

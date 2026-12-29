@@ -22,4 +22,12 @@ class WakeOnLanCheckTest {
         val command = if (HostOs.isWindows) arrayOf("cmd", "/c", "echo", "merhaba") else arrayOf("echo", "merhaba")
         assertContains(WakeOnLanCheck.exec(*command), "merhaba")
     }
+
+    @Test
+    fun windowsOutputIsInterpreted() {
+        assertEquals(true, WakeOnLanCheck.windowsStatus("Wi-Fi=Enabled\r\n").enabled)
+        assertEquals(false, WakeOnLanCheck.windowsStatus("Wi-Fi=Disabled\r\n").enabled)
+        assertEquals(null, WakeOnLanCheck.windowsStatus("Wi-Fi=Unknown\r\n").enabled)
+        assertEquals(null, WakeOnLanCheck.windowsStatus("").enabled)
+    }
 }
