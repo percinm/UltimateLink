@@ -5,6 +5,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -18,12 +19,17 @@ import androidx.compose.ui.unit.dp
 /** Ana ekran ve Ayarlar'ın kaydırılabilir sayfa düzeni. */
 @Composable
 internal fun PageList(content: LazyListScope.() -> Unit) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().safeContentPadding(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        content = content,
-    )
+    val state = rememberLazyListState()
+    Box(modifier = Modifier.fillMaxSize().safeContentPadding()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            state = state,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            content = content,
+        )
+        PageScrollbar(state, Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(horizontal = 4.dp, vertical = 4.dp))
+    }
 }
 
 /** İnce çerçeveli kart. */
