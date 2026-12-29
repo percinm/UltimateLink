@@ -24,6 +24,9 @@
 -dontwarn org.webrtc.**
 
 # Ktor ve eşyordamlar.
+# R8 (9.3.16) UDP gönderme kodunu (DatagramSendChannel.trySendImpl) bozuyor: Android sınıfı VerifyError ile reddediyor,
+# uyandırma paketi ve keşif yayını gitmiyor. Yalnızca release'te görülür; soket sınıflarına dokunulmasın.
+-keep class io.ktor.network.sockets.** { *; }
 -dontwarn io.ktor.**
 -dontwarn java.lang.management.**
 -dontwarn org.slf4j.**
