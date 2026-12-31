@@ -225,6 +225,7 @@ private fun ViewerToolbar(
                     KeyButton(if (keyboardOpen) "Klavye ✕" else "Klavye", onToggleKeyboard)
                 }
                 if (session.liveQuality) QualityButton(onMenuClosed)
+                if (session.liveLatency) LowLatencyChip(onMenuClosed)
                 Button(
                     onClick = controller::disconnect,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -297,6 +298,20 @@ private fun QualityButton(onClosed: () -> Unit) {
             }
         }
     }
+}
+
+/** Düşük gecikme anahtarı: tıklama ve yazı hemen, görüntü sonraki bağlantıda hızlanır. */
+@Composable
+private fun LowLatencyChip(onChanged: () -> Unit) {
+    val enabled by AppSettings.lowLatency.collectAsState()
+    FilterChip(
+        selected = enabled,
+        onClick = {
+            AppSettings.setLowLatency(!enabled)
+            onChanged()
+        },
+        label = { Text(if (enabled) "Düşük gecikme: açık" else "Düşük gecikme: kapalı") },
+    )
 }
 
 /** Ayrı bileşen: metin her karede değişse bile yalnızca burası yeniden oluşturulur. */

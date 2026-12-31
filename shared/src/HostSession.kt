@@ -109,6 +109,7 @@ internal class HostSession(
             is RtcAnswer, is RtcIce -> media?.handleSignal(message)
             is RtcFailed -> return fallBackToJpeg()
             is StreamQualityEvent -> changeQuality(message)
+            is LowLatencyEvent -> devices?.injector?.setLowLatency(message.enabled)
             is FrameAck -> acks.trySend(message.seq)
             is Ping -> connection.send(Pong(message.ts))
             is Bye -> return false
@@ -146,6 +147,7 @@ internal class HostSession(
         session = active
         devices = ready
         ready.injector?.setProblemListener { text -> notifyViewer(text) }
+        ready.injector?.setLowLatency(request.lowLatency)
         context.status.value = "${peer.device.name} ${mode.label} oturumu açtı"
         connection.send(
             SessionResponse(
@@ -159,10 +161,12 @@ internal class HostSession(
                 liveQuality = ready.webrtc,
                 heldKeys = ready.injector?.supportsHeldKeys == true,
                 search = ready.injector?.supportsSearch == true,
+                liveLatency = ready.injector != null,
             ),
         )
         // Medya, SessionResponse gönderildikten SONRA başlar; izleyici ilk mesaj olarak onu bekler.
         if (mode.allowsInput) startInput()
+        if (mode == SessionMode.INPUT_ONLY) ready.injector?.enlargePointer()
         // Görüntüsüz modda hiç medya yok: yalnızca girdi mesajları dinlenir.
         return !mode.streamsScreen || startMedia(ready, request)
     }

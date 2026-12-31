@@ -96,6 +96,10 @@ internal class MacMouse private constructor(private val lib: CGEventLib) {
     private var last = Point()
     private var postedAt = 0L
 
+    /** Düğme olayından önce, önceki olaydan bu yana geçmesi gereken süre. */
+    @Volatile
+    var settleMs = SETTLE_MS
+
     @Synchronized
     fun move(x: Int, y: Int) = post(state.move(Point(x, y)))
 
@@ -113,7 +117,7 @@ internal class MacMouse private constructor(private val lib: CGEventLib) {
 
     /** macOS önceki olayı işlesin (`Robot` da düğme olaylarından önce bu kadar bekler). */
     private fun settle() {
-        val left = SETTLE_MS - (now() - postedAt)
+        val left = settleMs - (now() - postedAt)
         if (left > 0) Thread.sleep(left)
     }
 
@@ -146,7 +150,8 @@ internal class MacMouse private constructor(private val lib: CGEventLib) {
         private const val FIELD_CLICKS = 1
         private const val FIELD_DELTA_X = 4
         private const val FIELD_DELTA_Y = 5
-        private const val SETTLE_MS = 50L
+        const val SETTLE_MS = 50L
+        const val FAST_SETTLE_MS = 12L
         private const val RECENT_MS = 500L
 
         /** Mac değilse ya da JNA kullanılamıyorsa `null`: `Robot` kullanılır. */

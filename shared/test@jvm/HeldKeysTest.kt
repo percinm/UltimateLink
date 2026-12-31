@@ -74,6 +74,7 @@ class HeldKeysTest {
     fun olderHostAdvertisesNothing() {
         val old = ProtocolJson.decodeFromString<SessionResponse>("""{"accepted":true,"webrtc":true}""")
         assertFalse(old.liveQuality)
+        assertFalse(old.liveLatency)
         assertFalse(old.heldKeys)
     }
 }

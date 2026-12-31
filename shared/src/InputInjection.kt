@@ -53,6 +53,12 @@ interface InputInjector {
     /** Tam ekran tuş kısayolu. */
     fun fullscreen(kind: FullscreenKind) {}
 
+    /** Tıklama ve yazıda beklemeleri kısaltır (izleyicinin ayarı). */
+    fun setLowLatency(enabled: Boolean) {}
+
+    /** Görüntüsüz oturum başladı: işaretçi uzaktan görülsün diye büyütülür; [releaseAll] geri alır. */
+    fun enlargePointer() {}
+
     /** Oturum bitti: basılı kalmış fare düğmelerini ve tuşları bırakır (bağlantı sürükleme sırasında kopmuş olabilir). */
     fun releaseAll() {}
 

@@ -83,6 +83,8 @@ class HostSessionTest {
         assertFalse(response.liveQuality)
         client.connection.send(StreamQualityEvent("high"))
         client.connection.send(StreamQualityEvent("yok"))
+        assertTrue(response.liveLatency)
+        client.connection.send(LowLatencyEvent(true))
         client.connection.send(RemoteKeyHoldEvent(ShortcutKey.LEFT, down = false))
         client.connection.send(Ping(7))
         assertEquals(Pong(7), client.connection.receive())

@@ -111,6 +111,15 @@ fun SettingsScreen(controller: AppController, stats: DiscoveryStats, onBack: () 
                         "Gerçek hızı aşağıdaki Tanılama'da (kare/sn, Mbps, sınır nedeni) görebilirsin.",
                     modifier = Modifier.padding(top = 6.dp),
                 )
+                val lowLatency by AppSettings.lowLatency.collectAsState()
+                Spacer(Modifier.height(12.dp))
+                SwitchRow(
+                    "Düşük gecikme",
+                    "Tıklama ve yazı karşı bilgisayara daha çabuk işler, görüntü bekletilmeden gösterilir. Zayıf Wi-Fi'da görüntü " +
+                        "takılabilir; olursa kapat. Tıklama ve yazıda hemen, görüntüde sonraki bağlantıda geçerli olur.",
+                    lowLatency,
+                    AppSettings::setLowLatency,
+                )
             }
         }
 

@@ -123,7 +123,7 @@ class ViewerSessionTest {
     @Test
     fun jpegFramesAreAcknowledgedAndQualityChangesAreSent() = viewerTest("kare", SessionMode.VIEW) { controller, accept ->
         val host = accept()
-        host.connection.send(SessionResponse(true, liveQuality = true))
+        host.connection.send(SessionResponse(true, liveQuality = true, liveLatency = true))
         controller.session.filterNotNull().first()
         val jpeg = ByteArrayOutputStream().also { ImageIO.write(BufferedImage(8, 4, BufferedImage.TYPE_INT_RGB), "jpg", it) }.toByteArray()
         host.connection.send(Frame(5, 8, 4, jpeg))
@@ -133,6 +133,9 @@ class ViewerSessionTest {
         val other = StreamQuality.entries.first { it != AppSettings.streamQuality.value }
         AppSettings.setStreamQuality(other)
         assertEquals(StreamQualityEvent(other.id), host.connection.receive().let { if (it is Ping) host.connection.receive() else it })
+        val wanted = !AppSettings.lowLatency.value
+        AppSettings.setLowLatency(wanted)
+        assertEquals(LowLatencyEvent(wanted), host.connection.receive().let { if (it is Ping) host.connection.receive() else it })
         host.connection.send(Ping(9))
         assertEquals(Pong(9), host.next())
         host.connection.send(Bye())

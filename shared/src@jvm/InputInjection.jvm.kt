@@ -36,6 +36,14 @@ private class JvmInputInjector : InputInjector {
 
     private fun moveTo(x: Int, y: Int) = macMouse?.move(x, y) ?: robot.mouseMove(x, y)
 
+    @Volatile
+    private var lowLatency = false
+
+    override fun setLowLatency(enabled: Boolean) {
+        lowLatency = enabled
+        macMouse?.settleMs = if (enabled) MacMouse.FAST_SETTLE_MS else MacMouse.SETTLE_MS
+    }
+
     override val supportsTouchpad: Boolean get() = true
 
     // Göreli hareket: kesirli konum tutulur (yavaş hareketlerde piksel kaybolmasın); fiziksel fare
@@ -99,7 +107,10 @@ private class JvmInputInjector : InputInjector {
         if (down) keys.press(code, shift) else keys.release(code)
     }
 
+    override fun enlargePointer() = HostPointer.enlarge()
+
     override fun releaseAll() {
+        HostPointer.restore()
         keys.releaseAll()
         for (button in PointerButton.entries) if (button in heldButtons) runCatching { release(button) }
     }
@@ -192,6 +203,7 @@ private class JvmInputInjector : InputInjector {
      * Metni panoya koyup yapıştırır (Ctrl/Cmd+V). Tek tek tuş basmak klavye düzenine ve Unicode'a
      * bağlı olduğundan bu yol Türkçe karakterlerde ve emojide de çalışır. Önceki pano içeriği
      * en iyi çabayla geri yüklenir.
+     * Düşük gecikmede kısa metin panoya uğramadan yazılır ([DirectText]).
      */
     override fun typeText(text: String) {
         if (text.isEmpty()) return
@@ -200,6 +212,7 @@ private class JvmInputInjector : InputInjector {
             return
         }
         keys.releaseShift() // Yoksa Ctrl+V, Ctrl+Shift+V olur.
+        if (lowLatency && DirectText.type(text)) return
         // Bu geçici pano değişikliği otomatik pano eşitlemesine karşı tarafa gitmesin.
         ClipboardSync.paused = true
         try {

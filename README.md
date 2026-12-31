@@ -35,11 +35,14 @@ hem de bağlanılabilir. Android, Windows, macOS ve Linux'ta çalışır; iOS ya
 
 - **Kendiliğinden keşif:** Cihazlar açılışta ve yenile düğmesine basınca bulunur. Bulunamazsa IP adresi elle girilir.
 - **Görüntü kalitesi:** Akıcı (5 Mbps), Dengeli (12 Mbps) ve Yüksek kalite (40 Mbps). Bağlıyken araç çubuğundan değişir.
+- **Düşük gecikme:** Açınca tıklama ve yazı daha çabuk işler, görüntü bekletilmeden gösterilir. Zayıf Wi-Fi'da görüntü
+  takılabilir. Ayarlar'dan ya da bağlıyken araç çubuğundan açılır.
 - **Klavye:** Kısayollar (Ctrl+C, Alt+Tab, Win+…), Türkçe karakterler ve bilgisayar kontrol ederken tuşu basılı tutma.
 - **Touchpad ve medya:** Tık, sağ tık, sürükleme, iki parmakla kaydırma; oynat, geç, ses. Netflix, YouTube, Spotify
   gibi hizmetler tek dokunuşla karşı bilgisayarda açılır.
 - **YouTube'da ara:** Görüntüsüz modda tek dokunuş, karşı bilgisayarda açık olan YouTube'un arama kutusuna odaklanır ve
   telefonda klavyeyi açar.
+- **Büyük işaretçi:** Görüntüsüz modda Mac ve Windows işaretçisi oturum boyunca büyür, bitince eski boyutuna döner.
 - **Ses:** Bilgisayarın sesi görüntüyle birlikte gelir ([geri döngü aygıtı](#bilgisayarın-sesini-göndermek) gerekir).
 - **Pano eşitleme:** Girdiye izin veren oturumlarda kopyalanan metin iki yönlü geçer. Ayarlar'dan kapatılabilir.
 - **Uyandırma:** Daha önce görülen, uykudaki bilgisayar Wake-on-LAN ile açılır (cihazın desteklemesi gerekir).

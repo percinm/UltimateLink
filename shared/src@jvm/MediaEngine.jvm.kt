@@ -37,6 +37,17 @@ private val factoryResult: Result<PeerConnectionFactory> by lazy {
 
 private val factory: PeerConnectionFactory get() = factoryResult.getOrThrow()
 
+/**
+ * Düşük gecikmeli izleyici: kareler düzgün akış için bekletilmez, çözülür çözülmez verilir (ölçüm: gönderimden gösterime
+ * 16 ms yerine 4 ms). Ayar fabrika kurulurken okunur, bu yüzden ayrı bir fabrikadır.
+ */
+private val lowLatencyFactory: PeerConnectionFactory? by lazy {
+    runCatching { HardwareVideo.factoryBuilder().setFieldTrials(mapOf("WebRTC-ForcePlayoutDelay" to "min_ms:0,max_ms:0")).build() }.getOrNull()
+}
+
+private fun viewerFactory(): PeerConnectionFactory =
+    if (AppSettings.lowLatency.value) lowLatencyFactory ?: factory else factory
+
 actual fun isWebRtcHostSupported(): Boolean = factoryResult.isSuccess && !java.awt.GraphicsEnvironment.isHeadless()
 
 actual fun isWebRtcViewerSupported(): Boolean = factoryResult.isSuccess
@@ -62,7 +73,8 @@ private abstract class BasePeer(
     private val statsScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var statsJob: Job? = null
 
-    protected val pc: RTCPeerConnection = factory.createPeerConnection(RTCConfiguration(), this)
+    protected val pc: RTCPeerConnection =
+        (if (hostSide) factory else viewerFactory()).createPeerConnection(RTCConfiguration(), this)
 
     private val lock = Any()
     private var remoteDescriptionSet = false

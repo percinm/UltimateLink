@@ -141,6 +141,8 @@ data class SessionRequest(
     val quality: String? = null,
     /** İzleyicinin donanımla çözebildiği video biçimleri; host yayını bunlardan seçer. Eski sürümlerde yoktur (VP8 kalır). */
     val hardwareDecoders: List<String> = emptyList(),
+    /** İzleyici düşük gecikme istiyor (bkz. [LowLatencyEvent]). */
+    val lowLatency: Boolean = false,
 ) : Message
 
 @Serializable
@@ -158,12 +160,19 @@ data class SessionResponse(
     val heldKeys: Boolean = false,
     /** Host [RemoteFocusSearchEvent] tanıyor. */
     val search: Boolean = false,
+    /** Host [LowLatencyEvent] tanıyor. */
+    val liveLatency: Boolean = false,
 ) : Message
 
 /** İzleyiciden host'a: açık oturumun görüntü kalitesi profilini (`StreamQuality.id`) değiştir. */
 @Serializable
 @SerialName("stream_quality")
 data class StreamQualityEvent(val quality: String) : Message
+
+/** İzleyiciden host'a: açık oturumda düşük gecikmeyi aç ya da kapat (tıklama ve yazı beklemeleri). Yalnızca [SessionResponse.liveLatency] ise. */
+@Serializable
+@SerialName("low_latency")
+data class LowLatencyEvent(val enabled: Boolean) : Message
 
 @Serializable
 @SerialName("ping")

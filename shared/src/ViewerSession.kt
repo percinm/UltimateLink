@@ -63,6 +63,7 @@ internal class ViewerSession(
     private var clipboard: ClipboardLink? = null
     private var media: ViewerMedia? = null
     private var sentQuality = StreamQuality.BALANCED
+    private var sentLowLatency = false
 
     /** Yalnızca en son kare çözülür: yavaş cihazda eski kareler birikmez. */
     private val frames = Channel<Frame>(Channel.CONFLATED)
@@ -138,6 +139,7 @@ internal class ViewerSession(
         log("güvenli kanal kuruldu, oturum isteniyor")
         val token = TrustStore.hostToken(device.id)
         sentQuality = AppSettings.streamQuality.value
+        sentLowLatency = AppSettings.lowLatency.value
         connection.send(
             SessionRequest(
                 mode,
@@ -148,6 +150,7 @@ internal class ViewerSession(
                     null
                 },
                 quality = sentQuality.id,
+                lowLatency = sentLowLatency,
                 hardwareDecoders = if (mode.streamsScreen) hardwareVideoDecoders() else emptyList(),
             ),
         )
@@ -209,6 +212,7 @@ internal class ViewerSession(
             liveQuality = response.liveQuality,
             heldKeys = response.heldKeys,
             search = response.search,
+            liveLatency = response.liveLatency,
         )
         if (!context.claim(active)) {
             runCatching { connection.send(Bye("Cihaz meşgul")) }
@@ -236,6 +240,7 @@ internal class ViewerSession(
             for (frame in frames) showFrame(frame)
         }
         if (active.liveQuality) jobs += launch { reportQualityChanges(connection) }
+        if (active.liveLatency) jobs += launch { reportLatencyChanges(connection) }
         // Canlılık: host her Ping'e Pong döner. Uzun süre hiçbir şey gelmezse (Wi-Fi'dan çıkıldı, host kapandı…)
         // bağlantı ölü sayılır, kapatılır ve (ayar açıksa) yeniden bağlanılır.
         jobs += launch {
@@ -249,6 +254,14 @@ internal class ViewerSession(
             if (quality == sentQuality) return@collect
             sentQuality = quality
             connection.sendOrClose(StreamQualityEvent(quality.id))
+        }
+    }
+
+    private suspend fun reportLatencyChanges(connection: ControlConnection) {
+        AppSettings.lowLatency.collect { enabled ->
+            if (enabled == sentLowLatency) return@collect
+            sentLowLatency = enabled
+            connection.sendOrClose(LowLatencyEvent(enabled))
         }
     }
 

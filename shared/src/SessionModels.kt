@@ -22,6 +22,8 @@ class ActiveSession(
     val heldKeys: Boolean = false,
     /** İzleyici: host açık YouTube'un arama kutusuna odaklanabiliyor. */
     val search: Boolean = false,
+    /** İzleyici: düşük gecikme oturum açıkken değiştirilebilir. */
+    val liveLatency: Boolean = false,
 )
 
 /** Kabul edilen cihazdan PIN'in yeniden ne zaman isteneceği. */

@@ -117,6 +117,16 @@ object AppSettings {
 
     fun setStreamQuality(quality: StreamQuality) = streamQualitySetting.set(quality)
 
+    private val lowLatencySetting = flag("setting.lowLatency", default = false)
+
+    /**
+     * İzleyici tarafı: görüntü bekletilmeden gösterilir (sonraki bağlantıda), host tıklama ve yazıda beklemeleri kısaltır
+     * (hemen). Ağ düzensizse görüntü takılabilir, bu yüzden varsayılan kapalıdır.
+     */
+    val lowLatency: StateFlow<Boolean> = lowLatencySetting.flow
+
+    fun setLowLatency(enabled: Boolean) = lowLatencySetting.set(enabled)
+
     private val compatibleCaptureSetting = flag("setting.compatibleCapture", default = false)
 
     /** Masaüstü host: WebRTC yerine uyumlu (JPEG, java.awt.Robot) ekran yakalama. Menü çubuğu/Dock gibi sistem öğeleri için yedek yol. */

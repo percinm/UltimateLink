@@ -37,15 +37,22 @@ object AndroidWebRtc {
 
     private val factoryResult: Result<PeerConnectionFactory> by lazy {
         runCatching {
-            PeerConnectionFactory.initialize(
-                PeerConnectionFactory.InitializationOptions.builder(AndroidPlatform.appContext)
-                    .createInitializationOptions(),
-            )
+            initialize()
             PeerConnectionFactory.builder()
                 .setVideoDecoderFactory(DefaultVideoDecoderFactory(eglBase.eglBaseContext))
                 .setVideoEncoderFactory(DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true))
                 .createPeerConnectionFactory()
         }
+    }
+
+    /** Düşük gecikmede kareler bekletilmeden gösterilir. WebRTC bu ayarı süreç genelinde tutar; her izleyiciden önce yenilenir. */
+    fun initialize() {
+        val trials = if (AppSettings.lowLatency.value) "WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/" else ""
+        PeerConnectionFactory.initialize(
+            PeerConnectionFactory.InitializationOptions.builder(AndroidPlatform.appContext)
+                .setFieldTrials(trials)
+                .createInitializationOptions(),
+        )
     }
 
     val supported: Boolean get() = factoryResult.isSuccess
@@ -93,7 +100,10 @@ actual fun createMediaViewer(
     onFrame: (ScreenFrame, String) -> Unit,
     onNativeVideo: (Int, Int, String) -> Unit,
     onState: (MediaState) -> Unit,
-): MediaPeer? = runCatching { AndroidViewerPeer(onSignal, onNativeVideo, onState) }.getOrNull()
+): MediaPeer? = runCatching {
+    if (AndroidWebRtc.supported) AndroidWebRtc.initialize()
+    AndroidViewerPeer(onSignal, onNativeVideo, onState)
+}.getOrNull()
 
 private open class SdpAdapter : SdpObserver {
     override fun onCreateSuccess(description: SessionDescription) = Unit
