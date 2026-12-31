@@ -91,6 +91,17 @@ fun main() = application {
         )
     }
 
+    // Mac: Dock simgesinin sağ tık menüsü. Pencereyle birlikte simge de gizlenir; menü çubuğundan açılınca geri gelir.
+    if (trayAvailable) {
+        LaunchedEffect(Unit) {
+            MacDock.addMenuItem("Arka planda çalıştır") {
+                visible = false
+                MacDock.setIconVisible(false)
+            }
+        }
+        LaunchedEffect(visible) { if (visible) MacDock.setIconVisible(true) }
+    }
+
     // Pencere tam ekranı: izleme ekranındaki düğme, F11 ya da işletim sisteminin kendi düğmesiyle değişir.
     PlatformUi.supportsWindowFullscreen = true
     val windowState = rememberWindowState()

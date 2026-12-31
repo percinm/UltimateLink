@@ -49,6 +49,7 @@ hem de bağlanılabilir. Android, Windows, macOS ve Linux'ta çalışır; iOS ya
 - **Uyandırma:** Daha önce görülen, uykudaki bilgisayar Wake-on-LAN ile açılır (cihazın desteklemesi gerekir).
 - **Yeniden bağlanma:** Bağlantı koparsa, hatırlanan cihazlara kendiliğinden yeniden bağlanır.
 - **Arka planda bekleme:** Masaüstü uygulaması sistem tepsisine iner; Android'de "Arka planda hazır bekle" açılabilir.
+  Mac'te Dock simgesine sağ tıklayıp "Arka planda çalıştır" dersen simge de gizlenir; menü çubuğundan geri açılır.
 
 ## Hangi cihaz neyi yapabilir
 
