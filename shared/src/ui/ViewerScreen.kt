@@ -140,13 +140,14 @@ private fun Modifier.remoteKeyboard(
 ): Modifier {
     val latestFocusScreen by rememberUpdatedState(focusScreen)
     val heldKeys = remember(session) { if (session.heldKeys) HeldKeys(controller::sendKeyHold) else null }
+    val ctrlIsCmd = session.peer.platform == DevicePlatform.MACOS && controller.self.platform != DevicePlatform.MACOS
     // Pencereden çıkılınca bırakma olayı buraya gelmez: tuş host'ta basılı kalmasın.
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(windowFocused, heldKeys) { if (!windowFocused) heldKeys?.releaseAll() }
     return this
         .focusRequester(focus)
         .onFocusChanged { if (!it.isFocused) heldKeys?.releaseAll() }
-        .onPreviewKeyEvent { it.forward(heldKeys, onShortcut = controller::sendShortcut, onText = controller::sendText) }
+        .onPreviewKeyEvent { it.forward(heldKeys, ctrlIsCmd, onShortcut = controller::sendShortcut, onText = controller::sendText) }
         .focusable()
         .pointerInput(Unit) {
             awaitEachGesture {

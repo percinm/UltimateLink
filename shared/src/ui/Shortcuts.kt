@@ -100,10 +100,12 @@ class HeldKeys(private val send: (RemoteKeyHoldEvent) -> Unit) {
  * Uzak ekrana odaklıyken gelen fiziksel klavye olayını host'a gidecek şeye çevirir.
  * Ctrl/Alt/Cmd basılıysa kısayol, değilse özel tuş, harf/rakam/boşluk ya da (Türkçe dahil) yazılan metin.
  * [held] verilirse (host destekliyorsa) düzenleyicisiz tuşlar bırakılana kadar basılı kalır.
+ * [ctrlIsCmd]: host Mac, bu cihaz değil; Ctrl+harf/rakam (Ctrl+C, Ctrl+V…) orada Cmd ile yapılır.
  * Cmd (Mac) host'ta Win tuşudur. İşlendiyse true (olay tüketilir).
  */
 fun KeyEvent.forward(
     held: HeldKeys?,
+    ctrlIsCmd: Boolean = false,
     onShortcut: (RemoteShortcutEvent) -> Unit,
     onText: (String) -> Unit,
 ): Boolean {
@@ -124,7 +126,8 @@ fun KeyEvent.forward(
         return true
     }
     if (mapped != null && (ctrl || alt || meta)) {
-        onShortcut(RemoteShortcutEvent(mapped, ctrl, alt, isShiftPressed, meta))
+        val asCmd = ctrlIsCmd && ctrl && !mapped.isNonPrinting && mapped != ShortcutKey.SPACE
+        onShortcut(RemoteShortcutEvent(mapped, ctrl && !asCmd, alt, isShiftPressed, meta || asCmd))
         return true
     }
     if (mapped != null && mapped.isNonPrinting) {

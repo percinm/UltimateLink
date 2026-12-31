@@ -37,6 +37,7 @@ hem de bağlanılabilir. Android, Windows, macOS ve Linux'ta çalışır; iOS ya
 - **Görüntü kalitesi:** Akıcı (5 Mbps), Dengeli (12 Mbps) ve Yüksek kalite (40 Mbps). Bağlıyken araç çubuğundan değişir.
 - **Düşük gecikme:** Açınca tıklama ve yazı daha çabuk işler, görüntü bekletilmeden gösterilir. Zayıf Wi-Fi'da görüntü
   takılabilir. Ayarlar'dan ya da bağlıyken araç çubuğundan açılır.
+- **Mac'te kısayollar:** Windows ya da Linux'tan bağlanınca Ctrl+C, Mac'te Cmd+C olur.
 - **Klavye:** Kısayollar (Ctrl+C, Alt+Tab, Win+…), Türkçe karakterler ve bilgisayar kontrol ederken tuşu basılı tutma.
 - **Touchpad ve medya:** Tık, sağ tık, sürükleme, iki parmakla kaydırma; oynat, geç, ses. Netflix, YouTube, Spotify
   gibi hizmetler tek dokunuşla karşı bilgisayarda açılır.

@@ -103,8 +103,14 @@ private class JvmInputInjector : InputInjector {
     override val supportsHeldKeys: Boolean get() = true
 
     override fun holdKey(key: ShortcutKey, down: Boolean, shift: Boolean) {
-        val code = keyCode(key)
-        if (down) keys.press(code, shift) else keys.release(code)
+        // Türkçe Q'da VK_I "ı" yazar; "i" tırnak tuşundadır (Mac ve Windows).
+        val turkishI = key == ShortcutKey.I && !shift
+        if (down) {
+            keys.press(if (turkishI && TurkishKeys.active()) KeyEvent.VK_QUOTE else keyCode(key), shift)
+        } else {
+            keys.release(keyCode(key))
+            if (key == ShortcutKey.I) keys.release(KeyEvent.VK_QUOTE)
+        }
     }
 
     override fun enlargePointer() = HostPointer.enlarge()
@@ -212,6 +218,7 @@ private class JvmInputInjector : InputInjector {
             return
         }
         keys.releaseShift() // Yoksa Ctrl+V, Ctrl+Shift+V olur.
+        if (HostOs.isMac && typeTurkish(text)) return
         if (lowLatency && DirectText.type(text)) return
         // Bu geçici pano değişikliği otomatik pano eşitlemesine karşı tarafa gitmesin.
         ClipboardSync.paused = true
@@ -231,6 +238,21 @@ private class JvmInputInjector : InputInjector {
         }
     }
 
+    /** Mac'te klavye Türkçe Q ise Türkçe harfleri kendi tuşlarıyla yazar: pano kullanılmaz, beklenmez. */
+    private fun typeTurkish(text: String): Boolean {
+        val letters = TurkishKeys.macKeys(text)?.takeIf { TurkishKeys.active() } ?: return false
+        for (letter in letters) {
+            if (letter.shift) robot.keyPress(KeyEvent.VK_SHIFT)
+            try {
+                robot.keyPress(letter.code)
+                robot.keyRelease(letter.code)
+            } finally {
+                if (letter.shift) robot.keyRelease(KeyEvent.VK_SHIFT)
+            }
+        }
+        return true
+    }
+
     override fun pressKey(key: SpecialKey) {
         val code = keyCode(key.toShortcutKey())
         robot.keyPress(code)
@@ -245,7 +267,9 @@ private class JvmInputInjector : InputInjector {
             if (shortcut.shift) add(KeyEvent.VK_SHIFT)
             if (shortcut.meta && shortcut.key != ShortcutKey.META) add(metaCode)
         }
-        val code = keyCode(shortcut.key)
+        // Mac Türkçe Q: Cmd+I de "i" tuşuyla basılır; Windows kısayolda tuşun adına bakar.
+        val turkishI = HostOs.isMac && shortcut.key == ShortcutKey.I && TurkishKeys.active()
+        val code = if (turkishI) KeyEvent.VK_QUOTE else keyCode(shortcut.key)
         val pressed = ArrayList<Int>()
         try {
             for (m in modifiers) { robot.keyPress(m); pressed += m }
