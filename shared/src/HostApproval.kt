@@ -17,7 +17,7 @@ internal class HandshakePeer(val device: DeviceInfo, val challenge: String, val 
 /** Oturum isteğine verilen karar. [known]: kanıtı geçerli kayıt; düzeyi istenen yönteme yetmediyse de doludur. */
 internal class Approval(
     val allowed: Boolean,
-    val remember: Boolean = false,
+    val trust: TrustChoice = TrustChoice.ASK,
     val reason: String? = null,
     val known: TrustedClient? = null,
 )
@@ -45,13 +45,11 @@ internal class HostApproval(private val context: SessionContext) {
         return Approval(allowed = true, known = known)
     }
 
-    /** "Hatırla" denen cihazı kaydeder ve istemciye verilecek belirteci döner. */
-    fun remember(device: DeviceInfo, mode: SessionMode, known: TrustedClient?): String {
+    /** Güvenilen cihazı kaydeder (süresi [neverExpires] ise dolmaz) ve istemciye verilecek belirteci döner. */
+    fun remember(device: DeviceInfo, mode: SessionMode, known: TrustedClient?, neverExpires: Boolean): String {
         // Düzey yalnızca istenen yönteme (ve altına) verilir; tanınan cihazda mevcut düzeyle birleşir.
         val token = known?.token ?: PlatformStorage.newToken()
         val level = if (known != null && known.level.trustRank > mode.trustRank) known.level else mode
-        // Süre tercihi yalnızca kanıtı geçerli kayıttan devralınır: kimlik herkese açık olduğundan tek başına yetmez.
-        val neverExpires = known != null && _trusted.value.any { it.id == known.id && it.neverExpires }
         save(
             _trusted.value.filterNot { it.id == device.id } +
                 TrustedClient(device.id, device.name, token, level, PlatformStorage.nowMillis(), neverExpires),
@@ -106,7 +104,7 @@ internal class HostApproval(private val context: SessionContext) {
         }
         return Approval(
             allowed = result == PinExchange.HostResult.OK,
-            remember = request.remember,
+            trust = request.trust.value,
             reason = when (result) {
                 null -> "PIN zamanında girilmedi"
                 PinExchange.HostResult.WRONG -> "PIN yanlış"

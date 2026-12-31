@@ -38,6 +38,8 @@ hem de bağlanılabilir. Android, Windows, macOS ve Linux'ta çalışır; iOS ya
 - **Klavye:** Kısayollar (Ctrl+C, Alt+Tab, Win+…), Türkçe karakterler ve bilgisayar kontrol ederken tuşu basılı tutma.
 - **Touchpad ve medya:** Tık, sağ tık, sürükleme, iki parmakla kaydırma; oynat, geç, ses. Netflix, YouTube, Spotify
   gibi hizmetler tek dokunuşla karşı bilgisayarda açılır.
+- **YouTube'da ara:** Görüntüsüz modda tek dokunuş, karşı bilgisayarda açık olan YouTube'un arama kutusuna odaklanır ve
+  telefonda klavyeyi açar.
 - **Ses:** Bilgisayarın sesi görüntüyle birlikte gelir ([geri döngü aygıtı](#bilgisayarın-sesini-göndermek) gerekir).
 - **Pano eşitleme:** Girdiye izin veren oturumlarda kopyalanan metin iki yönlü geçer. Ayarlar'dan kapatılabilir.
 - **Uyandırma:** Daha önce görülen, uykudaki bilgisayar Wake-on-LAN ile açılır (cihazın desteklemesi gerekir).
@@ -123,9 +125,10 @@ Xcode kurulu bir Mac gerekir: `./kotlin run -m iosApp`
 2. Listeden karşı cihazı bul; **İzle**, **Görüntüsüz** ya da **Kontrol**'e bas.
 3. Karşı cihazın ekranında çıkan 6 haneli PIN'i gir.
 
-Her seferinde PIN girmemek için karşı cihazdaki pencerede PIN girilmeden önce **Bu cihazı hatırla**'yı işaretle. Bu izin
-seçtiğin yöntemi ve altındakileri kapsar: Kontrol hepsini, Görüntüsüz izlemeyi de, İzle yalnızca izlemeyi. 90 gün
-kullanılmazsa düşer. Ayarlar > **Güvenilen cihazlar** altında bir cihaz için **Güven süresi dolmasın**'ı açarsan ondan bir
+Her seferinde PIN girmemek için, PIN girilmeden önce karşı cihazdaki istek penceresinde kodun yeniden ne zaman
+isteneceğini seç: **Her seferinde**, **90 gün sonra** (o kadar süre bağlanmazsa) ya da **Hiçbir zaman**. Bu izin seçtiğin yöntemi ve altındakileri
+kapsar: Kontrol hepsini, Görüntüsüz izlemeyi de, İzle yalnızca izlemeyi. Bilgisayarda UltimateLink arka plandaysa istek
+sağ altta küçük bir pencerede çıkar. Ayarlar > **Güvenilen cihazlar** altında bir cihaz için **Güven süresi dolmasın**'ı açarsan ondan bir
 daha PIN istenmez; cihazı istediğin an kaldırabilirsin.
 
 İki cihazda da güncel sürüm olmalı: protokolü farklı olan eski sürümler bağlanamaz.

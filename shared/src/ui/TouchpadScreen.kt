@@ -42,6 +42,8 @@ fun TouchpadScreen(session: ActiveSession, controller: AppController) {
     val notice by controller.hostNotice.collectAsState()
     var sensitivity by remember { mutableStateOf(1.0f) }
     var keyboardOpen by remember { mutableStateOf(false) }
+    // Artınca açık olan yazı alanı da yeniden odaklanır.
+    var searches by remember { mutableStateOf(0) }
     var hintVisible by remember { mutableStateOf(true) }
     val sticky = remember { StickyModifiers() }
     val actions = remember(controller) {
@@ -93,6 +95,13 @@ fun TouchpadScreen(session: ActiveSession, controller: AppController) {
 
                 // Hazır hizmetler: host'ta uygulama varsa o, yoksa site açılır.
                 ScrollingRow {
+                    if (session.search) {
+                        KeyButton("YouTube'da ara") {
+                            controller.sendFocusSearch()
+                            keyboardOpen = true
+                            searches++
+                        }
+                    }
                     RemoteService.entries.forEach { service -> KeyButton(service.label) { controller.sendService(service) } }
                 }
             }
@@ -150,11 +159,13 @@ fun TouchpadScreen(session: ActiveSession, controller: AppController) {
                 ) { Text(if (keyboardOpen) "Klavyeyi kapat" else "Klavye") }
 
                 if (keyboardOpen) {
-                    RemoteTextInput(
-                        onText = { sticky.sendText(it, controller::sendText, controller::sendShortcut) },
-                        onKey = { sticky.sendKey(it, controller::sendKey, controller::sendShortcut) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    key(searches) {
+                        RemoteTextInput(
+                            onText = { sticky.sendText(it, controller::sendText, controller::sendShortcut) },
+                            onKey = { sticky.sendKey(it, controller::sendKey, controller::sendShortcut) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     ShortcutBar(sticky, session.peer.platform, controller::sendShortcut)
                 }
             }

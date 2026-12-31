@@ -208,6 +208,7 @@ internal class ViewerSession(
             device, mode, SessionRole.VIEWER, connection,
             liveQuality = response.liveQuality,
             heldKeys = response.heldKeys,
+            search = response.search,
         )
         if (!context.claim(active)) {
             runCatching { connection.send(Bye("Cihaz meşgul")) }

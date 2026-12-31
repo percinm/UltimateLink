@@ -137,6 +137,22 @@ private class JvmInputInjector : InputInjector {
         return null
     }
 
+    override val supportsSearch: Boolean get() = true
+
+    override fun focusSearch() {
+        if (!SlashKey.press()) {
+            robot.keyPress(KeyEvent.VK_SLASH)
+            robot.keyRelease(KeyEvent.VK_SLASH)
+        }
+        // Kutu odaklansın; sonra eski arama seçilir ki yazılan onun yerine geçsin.
+        robot.delay(SEARCH_FOCUS_MS)
+        val modifier = if (HostOs.isMac) KeyEvent.VK_META else KeyEvent.VK_CONTROL
+        robot.keyPress(modifier)
+        robot.keyPress(KeyEvent.VK_A)
+        robot.keyRelease(KeyEvent.VK_A)
+        robot.keyRelease(modifier)
+    }
+
     override fun fullscreen(kind: FullscreenKind) {
         val keys = when {
             kind == FullscreenKind.VIDEO -> intArrayOf(KeyEvent.VK_F)
@@ -271,6 +287,7 @@ private class JvmInputInjector : InputInjector {
         const val MAX_TEXT_LENGTH = 1000
         const val PASTE_SETTLE_MS = 120
         const val CLICK_SETTLE_MS = 12
+        const val SEARCH_FOCUS_MS = 200
     }
 }
 

@@ -29,8 +29,9 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+/** [showIncoming] `false` ise gelen istek ayrı pencerede gösteriliyordur (masaüstü). */
 @Composable
-fun MainScreen(controller: AppController) {
+fun MainScreen(controller: AppController, showIncoming: Boolean = true) {
     val session by controller.session.collectAsState()
     // İzleyici rolündeyken tüm ekran uzak cihaza ayrılır.
     val viewer = session?.takeIf { it.role == SessionRole.VIEWER }
@@ -50,7 +51,7 @@ fun MainScreen(controller: AppController) {
     }
 
     val incoming by controller.incoming.collectAsState()
-    incoming?.let { IncomingRequestDialog(it, onReject = { controller.reject(it) }) }
+    incoming?.takeIf { showIncoming }?.let { IncomingRequestDialog(it, onReject = { controller.reject(it) }) }
     val prompt by controller.pinPrompt.collectAsState()
     prompt?.let { p -> PinDialog(p, onAnswer = { controller.submitPin(p, it) }) }
 }
@@ -132,57 +133,6 @@ private fun HomePage(controller: AppController, session: ActiveSession?, manualH
         }
         item { ManualConnectCard(manualHost, enabled = !busy) { host, mode -> controller.connect(host, DEFAULT_PORT, mode) } }
     }
-}
-
-/** Host: gelen istek ve karşı cihaza girilecek PIN. Kabul düğmesi yoktur; doğru PIN girilince kabul edilir. */
-@Composable
-private fun IncomingRequestDialog(request: IncomingRequest, onReject: () -> Unit) {
-    val what = when (request.mode) {
-        SessionMode.VIEW -> "ekranını izlemek"
-        SessionMode.CONTROL -> "ekranını izlemek ve cihazını kontrol etmek"
-        SessionMode.INPUT_ONLY -> "cihazını görüntü olmadan (fare, klavye ve medya tuşlarıyla) kontrol etmek"
-    }
-    // Yeni istek geldikçe kutu sıfırlanır: güven her seferinde bilinçli verilir.
-    var trust by remember(request) { mutableStateOf(false) }
-    val levelText = when (request.mode) {
-        SessionMode.VIEW -> "yalnızca izleme"
-        SessionMode.INPUT_ONLY -> "görüntüsüz kontrol ve izleme"
-        SessionMode.CONTROL -> "kontrol, görüntüsüz kontrol ve izleme (hepsi)"
-    }
-    AlertDialog(
-        onDismissRequest = onReject,
-        title = { Text("Bağlantı isteği") },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text("${request.peer.name} (${request.peer.platform.label}) $what istiyor.")
-                Text(
-                    "Adres: ${request.address}. Cihaz adını karşı taraf kendisi bildirir; adres bağlantıdan okunur, tanımıyorsan reddet.",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-                Text("Karşı cihaza girmesi gereken PIN:", modifier = Modifier.padding(top = 8.dp))
-                Box(modifier = Modifier.padding(vertical = 8.dp)) {
-                    val currentPin by request.pin.collectAsState()
-                    PinDigits(currentPin)
-                }
-                Text(
-                    "Güvenlik kodu: ${request.verificationCode} (isteğiyle gelen cihazda da aynı görünür; farklıysa reddedin).",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { trust = !trust; request.remember = trust }.padding(top = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = trust, onCheckedChange = { trust = it; request.remember = it })
-                    Text(
-                        "Bu cihazı hatırla: $levelText için sonraki bağlantılar PIN'siz ve izinsiz kabul edilsin",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onReject) { Text("Reddet") } },
-    )
 }
 
 /** İstemci: host ekranındaki PIN'i sorar. Vazgeçilirse [onAnswer] `null` alır. */
@@ -333,23 +283,6 @@ private fun ModeButtons(enabled: Boolean, onConnect: (SessionMode) -> Unit) {
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 8.dp),
         ) { Text("Kontrol", maxLines = 1) }
-    }
-}
-
-/** Host'ta gösterilen PIN: her rakam kendi hücresinde, üçlü gruplar arasında boşluk. */
-@Composable
-private fun PinDigits(pin: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        pin.forEachIndexed { index, digit ->
-            if (index == 3) Spacer(Modifier.width(10.dp))
-            Box(
-                modifier = Modifier.padding(horizontal = 2.dp).size(width = 38.dp, height = 52.dp)
-                    .clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(digit.toString(), style = PinDigitStyle, color = MaterialTheme.colorScheme.onPrimaryContainer)
-            }
-        }
     }
 }
 

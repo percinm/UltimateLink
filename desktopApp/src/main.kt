@@ -13,10 +13,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.window.*
 import javax.imageio.ImageIO
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.percin.ultimatelink.ui.INCOMING_POPUP_SIZE
+import org.percin.ultimatelink.ui.IncomingRequestPopup
 
 /** Sistem tepsisi simgesi: koyu zemin üzerinde açık halka. Dosya gerektirmez. */
 private object TrayIcon : Painter() {
@@ -65,16 +68,18 @@ fun main() = application {
         }
     }
 
+    // İstek penceresi ana pencere gizliyken de çalışsın diye denetleyici burada da tutulur.
+    val controller = remember { AppRuntime.acquire() }
+    DisposableEffect(controller) { onDispose { AppRuntime.release() } }
+
     // Pencere kapanınca uygulama çıkmaz, tepsiye iner: keşif ve sunucu çalışmaya devam eder, böylece
     // bu cihaz uzaktan kontrol edilebilir kalır. Tepsi desteklenmiyorsa (bazı Linux masaüstleri) eskisi gibi çıkılır.
     val trayAvailable = remember { isTraySupported }
     var visible by remember { mutableStateOf(true) }
-    val trayState = rememberTrayState()
 
     if (trayAvailable) {
         Tray(
             icon = TrayIcon,
-            state = trayState,
             tooltip = "UltimateLink",
             onAction = { visible = true },
             menu = {
@@ -102,6 +107,14 @@ fun main() = application {
         snapshotFlow { windowState.placement }.collect { PlatformUi.windowFullscreen.value = it == WindowPlacement.Fullscreen }
     }
 
+    // Ana pencere önde değilken gelen istek küçük pencerede gösterilir; öndeyse içindeki pencerede.
+    var mainWindow by remember { mutableStateOf<java.awt.Window?>(null) }
+    var popup by remember { mutableStateOf<IncomingRequest?>(null) }
+    LaunchedEffect(controller) {
+        controller.incoming.collect { request -> popup = request?.takeIf { mainWindow?.isFocused != true } }
+    }
+    popup?.let { request -> RequestWindow(request, onReject = { controller.reject(request) }) }
+
     Window(
         visible = visible,
         onCloseRequest = { if (trayAvailable) visible = false else exitApplication() },
@@ -122,15 +135,23 @@ fun main() = application {
             }
         },
     ) {
-        App(
-            onIncomingRequest = {
-                // Pencere gizliyken gelen bağlantı isteği onay/PIN penceresi göremez; pencereyi öne getir.
-                if (!visible) {
-                    visible = true
-                    trayState.sendNotification(Notification("UltimateLink", "Bir cihaz bağlanmak istiyor"))
-                }
-                window.toFront()
-            },
-        )
+        LaunchedEffect(window) { mainWindow = window }
+        App(showIncoming = popup == null)
+    }
+}
+
+/** Ekranın sağ altında, her şeyin üstünde duran istek penceresi. Odak almaz: o sırada yazılanlar yarıda kesilmez. */
+@Composable
+private fun RequestWindow(request: IncomingRequest, onReject: () -> Unit) {
+    DialogWindow(
+        onCloseRequest = onReject,
+        state = rememberDialogState(position = WindowPosition(Alignment.BottomEnd), size = INCOMING_POPUP_SIZE),
+        title = "Bağlantı isteği",
+        undecorated = true,
+        resizable = false,
+        focusable = false,
+        alwaysOnTop = true,
+    ) {
+        AppTheme { IncomingRequestPopup(request, onReject) }
     }
 }

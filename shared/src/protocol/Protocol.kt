@@ -156,6 +156,8 @@ data class SessionResponse(
     val liveQuality: Boolean = false,
     /** Host [RemoteKeyHoldEvent] tanıyor ve tuşu basılı tutabiliyor; `false` ise her basış [RemoteShortcutEvent] olarak gider. */
     val heldKeys: Boolean = false,
+    /** Host [RemoteFocusSearchEvent] tanıyor. */
+    val search: Boolean = false,
 ) : Message
 
 /** İzleyiciden host'a: açık oturumun görüntü kalitesi profilini (`StreamQuality.id`) değiştir. */
@@ -342,6 +344,14 @@ enum class RemoteService(val label: String) {
 @Serializable
 @SerialName("open-service")
 data class RemoteOpenServiceEvent(val service: RemoteService) : RemoteInput
+
+/**
+ * Host'ta açık olan YouTube'un arama kutusuna odaklan; metin ardından [RemoteTextEvent] ile gelir. Yalnızca host
+ * [SessionResponse.search] bildirdiyse gönderilir.
+ */
+@Serializable
+@SerialName("focus-search")
+data object RemoteFocusSearchEvent : RemoteInput
 
 /** [VIDEO]: oynatıcının tam ekranı (F tuşu: Netflix, YouTube vb.). [WINDOW]: pencerenin tam ekranı (macOS Ctrl+Cmd+F, diğerleri F11). */
 enum class FullscreenKind { VIDEO, WINDOW }

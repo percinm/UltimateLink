@@ -20,7 +20,16 @@ class ActiveSession(
     val liveQuality: Boolean = false,
     /** İzleyici: host tuşu basılı tutabiliyor. */
     val heldKeys: Boolean = false,
+    /** İzleyici: host açık YouTube'un arama kutusuna odaklanabiliyor. */
+    val search: Boolean = false,
 )
+
+/** Kabul edilen cihazdan PIN'in yeniden ne zaman isteneceği. */
+enum class TrustChoice(val label: String) {
+    ASK("Her seferinde"),
+    EXPIRES("90 gün sonra"),
+    NEVER("Hiçbir zaman"),
+}
 
 /** Karşı cihazdan gelen, kullanıcı onayı bekleyen oturum isteği. */
 class IncomingRequest(
@@ -34,8 +43,8 @@ class IncomingRequest(
     val address: String,
     val decision: CompletableDeferred<Boolean> = CompletableDeferred(),
 ) {
-    /** Kullanıcı "bu cihazı hatırla ve sonraki istekleri otomatik kabul et" kutusunu işaretlediyse `true`. */
-    var remember: Boolean = false
+    /** Host ekranında seçilen: bu cihazdan kod bir daha ne zaman istenecek. */
+    val trust = MutableStateFlow(TrustChoice.ASK)
 }
 
 /** Yeniden bağlanma durumu: cihaz adı, kaçıncı deneme, toplam deneme. */

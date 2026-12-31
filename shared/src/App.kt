@@ -12,23 +12,26 @@ import org.percin.ultimatelink.ui.UltimateLinkTheme
 @Composable
 @Preview
 @DevelopmentEntryPoint
-fun App(onIncomingRequest: () -> Unit = {}) {
+fun App(showIncoming: Boolean = true) {
+    AppTheme {
+        val controller = remember { AppRuntime.acquire() }
+        DisposableEffect(controller) {
+            onDispose { AppRuntime.release() }
+        }
+        Surface(modifier = Modifier.fillMaxSize(), color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
+            MainScreen(controller, showIncoming)
+        }
+    }
+}
+
+/** Ayarlardaki temayı (sistem, açık, koyu) uygular. */
+@Composable
+fun AppTheme(content: @Composable () -> Unit) {
     val themeMode by AppSettings.theme.collectAsState()
     val dark = when (themeMode) {
         ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    UltimateLinkTheme(dark = dark) {
-        val controller = remember { AppRuntime.acquire() }
-        DisposableEffect(controller) {
-            onDispose { AppRuntime.release() }
-        }
-        // Pencere sistem tepsisine gizliyken gelen istek/PIN penceresi görünsün diye ana pencere haberdar edilir.
-        val incoming by controller.incoming.collectAsState()
-        LaunchedEffect(incoming) { if (incoming != null) onIncomingRequest() }
-        Surface(modifier = Modifier.fillMaxSize(), color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
-            MainScreen(controller)
-        }
-    }
+    UltimateLinkTheme(dark = dark, content = content)
 }

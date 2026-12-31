@@ -44,6 +44,12 @@ interface InputInjector {
     /** Hazır hizmeti açar (uygulama varsa uygulama, yoksa site). Desteklenmiyorsa bir açıklama döner. */
     fun openService(service: RemoteService): String? = "Bu cihaz uygulama açmayı desteklemiyor"
 
+    /** [focusSearch] destekleniyor mu? */
+    val supportsSearch: Boolean get() = false
+
+    /** Öndeki tarayıcıda açık YouTube'un arama kutusuna odaklanır ve içindeki metni seçer. */
+    fun focusSearch() {}
+
     /** Tam ekran tuş kısayolu. */
     fun fullscreen(kind: FullscreenKind) {}
 

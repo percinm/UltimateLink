@@ -158,6 +158,11 @@ class AppController {
         viewer.inputs.value?.trySend(RemoteOpenServiceEvent(service))
     }
 
+    /** İzleyici tarafı: host'ta açık YouTube'un arama kutusuna odaklanır. Yalnızca [ActiveSession.search] ise çağrılır. */
+    fun sendFocusSearch() {
+        viewer.inputs.value?.trySend(RemoteFocusSearchEvent)
+    }
+
     /** Host'ta tam ekran kısayolu gönderir. */
     fun sendFullscreen(kind: FullscreenKind) {
         viewer.inputs.value?.trySend(RemoteFullscreenEvent(kind))

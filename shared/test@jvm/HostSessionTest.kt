@@ -70,7 +70,7 @@ class HostSessionTest {
         client.request()
         assertIs<PinRequired>(client.connection.receive())
         val request = controller.incoming.filterNotNull().first()
-        request.remember = true
+        request.trust.value = TrustChoice.EXPIRES
         val firstPin = request.pin.value
         assertEquals(PinRequired(2), client.enter(wrong(firstPin)))
         assertNotEquals(firstPin, request.pin.value)
@@ -119,7 +119,7 @@ class HostSessionTest {
             slow.request()
             assertIs<PinRequired>(slow.connection.receive())
             val request = controller.incoming.filterNotNull().first()
-            request.remember = true
+            request.trust.value = TrustChoice.EXPIRES
 
             val trusted = connect("b")
             trusted.request(TrustStore.proof(token, trusted.hello.challenge!!, "b", SessionMode.INPUT_ONLY, trusted.channel.binding))

@@ -151,9 +151,14 @@ internal class HostSession(
             SessionResponse(
                 true,
                 webrtc = ready.webrtc,
-                trustToken = if (decision.remember) approval.remember(peer.device, mode, decision.known) else null,
+                trustToken = if (decision.trust == TrustChoice.ASK) {
+                    null
+                } else {
+                    approval.remember(peer.device, mode, decision.known, neverExpires = decision.trust == TrustChoice.NEVER)
+                },
                 liveQuality = ready.webrtc,
                 heldKeys = ready.injector?.supportsHeldKeys == true,
+                search = ready.injector?.supportsSearch == true,
             ),
         )
         // Medya, SessionResponse gönderildikten SONRA başlar; izleyici ilk mesaj olarak onu bekler.
@@ -217,6 +222,7 @@ internal class HostSession(
                 is RemoteScrollEvent -> injector.scrollBy(message.amount)
                 is RemoteMediaEvent -> injector.pressMedia(message.key)
                 is RemoteOpenServiceEvent -> injector.openService(message.service)?.let { notifyViewer(it) }
+                is RemoteFocusSearchEvent -> injector.focusSearch()
                 is RemoteFullscreenEvent -> injector.fullscreen(message.kind)
                 is RemoteTextEvent -> injector.typeText(message.text)
                 is RemoteKeyEvent -> injector.pressKey(message.key)

@@ -69,15 +69,13 @@ class TrustExpiryTest {
 
     private fun testContext() = SessionContext(DeviceInfo("host", "Host"), CoroutineScope(Job()))
 
-    /** Kanıtlı cihaz yeniden hatırlanınca tercihi korunur; yalnızca aynı kimliği söyleyen cihaz devralamaz. */
+    /** Yeniden güvenilen cihazda ekranda seçilen süre geçerlidir. */
     @Test
-    fun choiceIsInheritedOnlyWithProof() {
-        val known = client("a", neverExpires = true)
-        TrustStore.saveClients(listOf(known))
+    fun choiceOnTheRequestDecidesExpiry() {
         val approval = HostApproval(testContext())
-        approval.remember(DeviceInfo("a", "A"), SessionMode.VIEW, known)
+        approval.remember(DeviceInfo("a", "A"), SessionMode.VIEW, known = null, neverExpires = true)
         assertTrue(approval.trusted.value.single().neverExpires)
-        approval.remember(DeviceInfo("a", "A"), SessionMode.VIEW, known = null)
+        approval.remember(DeviceInfo("a", "A"), SessionMode.VIEW, approval.trusted.value.single(), neverExpires = false)
         assertFalse(approval.trusted.value.single().neverExpires)
     }
 }
