@@ -1,12 +1,13 @@
 package org.percin.ultimatelink
 
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import dev.onvoid.webrtc.*
 import dev.onvoid.webrtc.media.FourCC
+import dev.onvoid.webrtc.media.MediaType
 import dev.onvoid.webrtc.media.audio.AudioTrack
 import dev.onvoid.webrtc.media.video.VideoBufferConverter
 import dev.onvoid.webrtc.media.video.VideoDesktopSource
+import dev.onvoid.webrtc.media.video.VideoFrame
 import dev.onvoid.webrtc.media.video.VideoTrack
 import dev.onvoid.webrtc.media.video.VideoTrackSink
 import dev.onvoid.webrtc.media.video.desktop.ScreenCapturer
@@ -30,7 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 private val factoryResult: Result<PeerConnectionFactory> by lazy {
     runCatching {
         // Host için seçilmiş bir geri döngü ses aygıtı varsa, fabrika o aygıtı kaydedecek bir ses modülüyle kurulur.
-        HostAudio.createFactory() ?: PeerConnectionFactory()
+        HostAudio.createFactory() ?: HardwareVideo.factoryBuilder().build()
     }
 }
 
@@ -40,12 +41,14 @@ actual fun isWebRtcHostSupported(): Boolean = factoryResult.isSuccess && !java.a
 
 actual fun isWebRtcViewerSupported(): Boolean = factoryResult.isSuccess
 
+actual fun hardwareVideoDecoders(): List<String> = if (factoryResult.isSuccess) HardwareVideo.decoders else emptyList()
+
 actual fun createMediaHost(onSignal: (Message) -> Unit, onState: (MediaState) -> Unit): MediaPeer? =
     runCatching { HostPeer(onSignal, onState) }.getOrNull()
 
 actual fun createMediaViewer(
     onSignal: (Message) -> Unit,
-    onFrame: (ImageBitmap, String) -> Unit,
+    onFrame: (ScreenFrame, String) -> Unit,
     onNativeVideo: (Int, Int, String) -> Unit,
     onState: (MediaState) -> Unit,
 ): MediaPeer? = runCatching { ViewerPeer(onSignal, onFrame, onState) }.getOrNull()
@@ -251,7 +254,9 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
             videoSource = source
             val videoTrack = factory.createVideoTrack("screen", source)
             track = videoTrack
-            val sender = SenderTuning(pc.addTrack(videoTrack, listOf("ultimatelink")))
+            val rtpSender = pc.addTrack(videoTrack, listOf("ultimatelink"))
+            preferHardwareCodecs()
+            val sender = SenderTuning(rtpSender)
             tuning = sender
             // Akışın kendi bit hızı üst sınırı: bağlantı kurulmadan yazılır (kütüphane saklar), bağlanınca yeniden uygulanır.
             sender.report(MediaTuning.quality, "kurulum")
@@ -278,6 +283,17 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
             close()
             throw e
         }
+    }
+
+    /** Teklifte iki tarafın da donanımla desteklediği biçimi öne alır (`VideoCodecs`). Olmazsa kütüphanenin sırası kalır. */
+    private fun preferHardwareCodecs() {
+        val preferred = VideoCodecs.preferred(HardwareVideo.encoders, MediaTuning.viewerDecoders)
+        if (preferred.isEmpty()) return
+        runCatching {
+            val codecs = factory.getRtpSenderCapabilities(MediaType.VIDEO).codecs
+            // Ses parçası sonra eklenir: şu an tek alıcı-verici videonundur.
+            pc.transceivers.single().setCodecPreferences(VideoCodecs.order(codecs, preferred) { it.name })
+        }.onFailure { MediaDiagnostics.report("donanım kodlaması seçilemedi: $it") }
     }
 
     override fun handleSignal(message: Message) {
@@ -312,10 +328,14 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
     }
 }
 
+private val frameLock = Any()
+
+actual fun videoFrameLock(block: () -> Unit) = synchronized(frameLock, block)
+
 /** Gelen video karelerini I420 → ARGB çevirip Compose bitmap'i olarak verir. */
 private class ViewerPeer(
     onSignal: (Message) -> Unit,
-    private val onFrame: (ImageBitmap, String) -> Unit,
+    private val onFrame: (ScreenFrame, String) -> Unit,
     onState: (MediaState) -> Unit,
 ) : BasePeer(onSignal, onState, false) {
     private val audioFlow = MutableStateFlow(false)
@@ -336,6 +356,9 @@ private class ViewerPeer(
     /** Yalnızca [converting] alınmışken kullanılır. */
     @Volatile
     private var pixels = ByteArray(0)
+
+    /** Ekrandaki son kare; yenisi yayınlanınca [videoFrameLock] içinde kapatılır. */
+    private var shown: Bitmap? = null
     private var framesInSecond = 0
     private var secondStart = System.nanoTime()
     private var fps = 0
@@ -344,8 +367,17 @@ private class ViewerPeer(
     private var errorReported = false
 
     private val sink = VideoTrackSink { frame ->
+        // Kare burada bırakılmalı: kütüphane bırakmaz ve her kare (1080p'de ~3 MB) bellekte kalır, dakikada ~10 GB.
+        try {
+            show(frame)
+        } finally {
+            frame.release()
+        }
+    }
+
+    private fun show(frame: VideoFrame) {
         // Çevirme yetişemezse ara kareler atılır; her zaman en yeni kare gösterilir.
-        if (closed || !converting.compareAndSet(false, true)) return@VideoTrackSink
+        if (closed || !converting.compareAndSet(false, true)) return
         try {
             val buffer = frame.buffer
             val width = buffer.width
@@ -366,7 +398,12 @@ private class ViewerPeer(
                 framesInSecond = 0
                 secondStart = now
             }
-            onFrame(bitmap.asComposeImageBitmap(), "WebRTC • ${width}×${height} • $fps kare/sn")
+            // Bit eşlemi (1080p'de ~8 MB) çöp toplayıcı geç bırakır; saniyede 60 kare gigabaytlarca birikirdi.
+            videoFrameLock {
+                onFrame(ScreenFrame(bitmap.asComposeImageBitmap()), "WebRTC • ${width}×${height} • $fps kare/sn")
+                shown?.close()
+                shown = bitmap
+            }
         } catch (e: Throwable) {
             if (!errorReported) {
                 errorReported = true

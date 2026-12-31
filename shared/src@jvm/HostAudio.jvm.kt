@@ -2,6 +2,7 @@ package org.percin.ultimatelink
 
 import dev.onvoid.webrtc.PeerConnectionFactory
 import dev.onvoid.webrtc.RTCPeerConnection
+import dev.onvoid.webrtc.media.audio.AudioDeviceModuleBase
 
 /**
  * Masaüstü host'un bilgisayar sesini göndermesi. Java'da portatif bir "sistem sesini yakala" API'si yoktur; bu yüzden
@@ -46,7 +47,7 @@ object HostAudio {
             admClass.getMethod("initRecording").invoke(adm)
             admClass.getMethod("startRecording").invoke(adm)
             module = adm
-            PeerConnectionFactory::class.java.getConstructor(admClass).newInstance(adm)
+            HardwareVideo.factoryBuilder().setAudioDeviceModule(adm as AudioDeviceModuleBase).build()
         }.onFailure { MediaDiagnostics.report("ses aygıtı kurulamadı: ${it.cause ?: it}") }.getOrNull()
     }
 

@@ -1,6 +1,5 @@
 package org.percin.ultimatelink
 
-import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.updateAndGet
@@ -29,8 +28,11 @@ interface MediaPeer {
 /** Bu cihaz ekranını WebRTC ile gönderebilir mi (native kütüphane yüklenebiliyor mu)? */
 expect fun isWebRtcHostSupported(): Boolean
 
-/** Bu cihaz WebRTC ile görüntü alıp [ImageBitmap]'e çevirebilir mi? */
+/** Bu cihaz WebRTC ile görüntü alıp bitmap'e çevirebilir mi? */
 expect fun isWebRtcViewerSupported(): Boolean
+
+/** Bu cihazın donanımla çözebildiği video biçimleri (ör. "AV1", "H264"); bilinmiyorsa boş. */
+expect fun hardwareVideoDecoders(): List<String>
 
 /**
  * Host eşi: ekranı yakalayıp teklifi üretir ve [onSignal] ile gönderir. Başlatılamazsa `null`.
@@ -46,7 +48,7 @@ expect fun createMediaHost(onSignal: (Message) -> Unit, onState: (MediaState) ->
  */
 expect fun createMediaViewer(
     onSignal: (Message) -> Unit,
-    onFrame: (ImageBitmap, String) -> Unit,
+    onFrame: (ScreenFrame, String) -> Unit,
     onNativeVideo: (Int, Int, String) -> Unit,
     onState: (MediaState) -> Unit,
 ): MediaPeer?
@@ -87,6 +89,7 @@ object MediaDiagnostics {
  */
 class StatsSummarizer(private val host: Boolean) {
     private var lastBytes: Double? = null
+    private var lastDropped: Double? = null
     private var lastMark: kotlin.time.TimeMark? = null
 
     fun summarize(entries: List<Pair<String, Map<String, Any?>>>): String {
@@ -113,14 +116,20 @@ class StatsSummarizer(private val host: Boolean) {
         lastMark = now
 
         val fps = num(rtp, "framesPerSecond")
+        val codec = entries.firstNotNullOfOrNull { (it.second["mimeType"] as? String)?.takeIf { type -> type.startsWith("video/") } }
+            ?.removePrefix("video/") ?: "?"
         return if (host) {
             val remote = entries.firstOrNull { type(it) == "remote-inbound-rtp" }?.second
             val rtt = remote?.let { num(it, "roundTripTime") }?.let { it * 1000 }
-            "gönderim: ${one(fps)} kare/sn • ${one(mbps)} Mbps • sınır: ${rtp["qualityLimitationReason"] ?: "?"} • RTT ${one(rtt)} ms"
+            val encodeMs = num(rtp, "totalEncodeTime")?.let { total -> num(rtp, "framesEncoded")?.takeIf { it > 0 }?.let { total * 1000 / it } }
+            "gönderim: ${one(fps)} kare/sn • ${one(mbps)} Mbps • sınır: ${rtp["qualityLimitationReason"] ?: "?"} • RTT ${one(rtt)} ms • $codec (${rtp["encoderImplementation"] ?: "?"}, kare başına ${one(encodeMs)} ms)"
         } else {
             val jitter = num(rtp, "jitter")?.let { it * 1000 }
+            val dropped = num(rtp, "framesDropped")
+            val recent = dropped?.let { it - (lastDropped ?: it) }
+            lastDropped = dropped
             "alım: ${one(fps)} kare/sn • ${one(mbps)} Mbps • kayıp paket ${one(num(rtp, "packetsLost"))} • " +
-                "düşen kare ${one(num(rtp, "framesDropped"))} • jitter ${one(jitter)} ms"
+                "düşen kare ${one(dropped)} (son 2 sn: ${one(recent)}) • jitter ${one(jitter)} ms • $codec (${rtp["decoderImplementation"] ?: "?"})"
         }
     }
 }

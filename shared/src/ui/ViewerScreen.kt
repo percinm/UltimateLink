@@ -17,9 +17,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.StateFlow
 import org.percin.ultimatelink.*
 import org.percin.ultimatelink.protocol.*
 import kotlin.math.roundToInt
@@ -107,7 +108,7 @@ internal fun ViewerScreen(session: ActiveSession, controller: AppController) {
             val video = videoSize
             when {
                 video != null -> NativeVideo(video, pointer.box, fillScreen)
-                frameSize != null -> FrameImage(frame, fillScreen)
+                frameSize != null -> FrameImage(frame, controller.frame, fillScreen)
                 else -> Text("Ekran bekleniyor…", style = MaterialTheme.typography.bodyMedium, color = Color.White)
             }
             // Dokunma/fare yakalama katmanı: yerel video yüzeyinin (SurfaceView) üstünde, araç çubuğunun altında.
@@ -170,23 +171,30 @@ private fun NativeVideo(video: IntSize, box: IntSize, fill: Boolean) {
     RemoteVideoSurface(size, fill = fill)
 }
 
-/** Bitmap kare. [frame] yalnızca çizimde okunur: yeni kare yeniden oluşturma tetiklemez. */
+/**
+ * Bitmap kare. [frame] yalnızca çizimde okunur: yeni kare yeniden oluşturma tetiklemez, yalnızca yeniden çizdirir.
+ * Çizilen her zaman [latest]'in son karesidir; [frame] ondan geride kalmış olabilir ve eski karenin belleği bırakılmıştır.
+ */
 @Composable
-private fun FrameImage(frame: State<ImageBitmap?>, fill: Boolean) {
+private fun FrameImage(frame: State<ScreenFrame?>, latest: StateFlow<ScreenFrame?>, fill: Boolean) {
     Canvas(modifier = Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Uzak ekran" }) {
-        val image = frame.value ?: return@Canvas
-        // Pencere akıştan küçükse (küçültme) mipmap'li süzme metni okunur tutar, bilinear ise tırtıklandırır;
-        // büyütürken kübik süzme daha keskindir.
-        val shrinking = size.width < image.width || size.height < image.height
-        val scale = fitScale(size.width, size.height, image.width, image.height, fill)
-        val drawn = IntSize((image.width * scale).roundToInt(), (image.height * scale).roundToInt())
-        drawImage(
-            image,
-            dstOffset = IntOffset(((size.width - drawn.width) / 2f).roundToInt(), ((size.height - drawn.height) / 2f).roundToInt()),
-            dstSize = drawn,
-            filterQuality = if (shrinking) FilterQuality.Medium else FilterQuality.High,
-        )
+        if (frame.value == null) return@Canvas
+        videoFrameLock { latest.value?.let { drawScreen(it, fill) } }
     }
+}
+
+private fun DrawScope.drawScreen(frame: ScreenFrame, fill: Boolean) {
+    // Pencere akıştan küçükse (küçültme) mipmap'li süzme metni okunur tutar, bilinear ise tırtıklandırır;
+    // büyütürken kübik süzme daha keskindir.
+    val shrinking = size.width < frame.width || size.height < frame.height
+    val scale = fitScale(size.width, size.height, frame.width, frame.height, fill)
+    val drawn = IntSize((frame.width * scale).roundToInt(), (frame.height * scale).roundToInt())
+    drawImage(
+        frame.image,
+        dstOffset = IntOffset(((size.width - drawn.width) / 2f).roundToInt(), ((size.height - drawn.height) / 2f).roundToInt()),
+        dstSize = drawn,
+        filterQuality = if (shrinking) FilterQuality.Medium else FilterQuality.High,
+    )
 }
 
 @Composable

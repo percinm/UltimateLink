@@ -159,7 +159,7 @@ internal class HostSession(
         // Medya, SessionResponse gönderildikten SONRA başlar; izleyici ilk mesaj olarak onu bekler.
         if (mode.allowsInput) startInput()
         // Görüntüsüz modda hiç medya yok: yalnızca girdi mesajları dinlenir.
-        return !mode.streamsScreen || startMedia(ready, request.quality)
+        return !mode.streamsScreen || startMedia(ready, request)
     }
 
     /** İstenen yöntem için yakalayıcı ve enjektörü açar; bu cihaz ya da izinleri yetmiyorsa isteği nedeniyle reddedip `null` döner. */
@@ -241,7 +241,7 @@ internal class HostSession(
     }
 
     /** WebRTC'yi, olmazsa JPEG akışını başlatır. İkisi de olmuyorsa `false`. */
-    private suspend fun startMedia(devices: Devices, quality: String?): Boolean {
+    private suspend fun startMedia(devices: Devices, request: SessionRequest): Boolean {
         // Ekran Kaydı izni yoksa görüntü eksik gelir (yalnızca duvar kâğıdı); izleyici nedenini bilsin.
         HostPermissions.screenProblem?.invoke()?.let { text ->
             context.status.value = text
@@ -251,7 +251,8 @@ internal class HostSession(
         signals = queue
         if (devices.webrtc) {
             // Görüntü kalitesini izleyici seçer; eski sürümden gelen istekte alan yoktur (Dengeli).
-            MediaTuning.quality = StreamQuality.fromId(quality) ?: StreamQuality.BALANCED
+            MediaTuning.quality = StreamQuality.fromId(request.quality) ?: StreamQuality.BALANCED
+            MediaTuning.viewerDecoders = request.hardwareDecoders
             media = createMediaHost(
                 onSignal = { queue.trySend(it) },
                 // JPEG yedeği olmayan host'ta WebRTC kurulamazsa oturumu kapat (izleyici görür).

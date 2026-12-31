@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjection
 import android.os.Build
-import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -81,12 +80,17 @@ actual fun isWebRtcHostSupported(): Boolean =
 
 actual fun isWebRtcViewerSupported(): Boolean = runCatching { AndroidWebRtc.supported }.getOrDefault(false)
 
+actual fun hardwareVideoDecoders(): List<String> = runCatching {
+    // DefaultVideoDecoderFactory yazılımla çözülenleri de sayar; burada yalnızca donanım.
+    HardwareVideoDecoderFactory(AndroidWebRtc.eglBase.eglBaseContext).supportedCodecs.map { it.name }.distinct()
+}.getOrDefault(emptyList())
+
 actual fun createMediaHost(onSignal: (Message) -> Unit, onState: (MediaState) -> Unit): MediaPeer? =
     runCatching { AndroidHostPeer(onSignal, onState) }.getOrNull()
 
 actual fun createMediaViewer(
     onSignal: (Message) -> Unit,
-    onFrame: (ImageBitmap, String) -> Unit,
+    onFrame: (ScreenFrame, String) -> Unit,
     onNativeVideo: (Int, Int, String) -> Unit,
     onState: (MediaState) -> Unit,
 ): MediaPeer? = runCatching { AndroidViewerPeer(onSignal, onNativeVideo, onState) }.getOrNull()
@@ -483,3 +487,5 @@ private class AndroidHostPeer(
         const val FRAME_RATE = 60
     }
 }
+
+actual fun videoFrameLock(block: () -> Unit) = block()

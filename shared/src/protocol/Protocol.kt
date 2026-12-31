@@ -139,6 +139,8 @@ data class SessionRequest(
     val trustProof: String? = null,
     /** İzleyicinin istediği görüntü kalitesi profili (`StreamQuality.id`); eski sürümlerde yoktur, host varsayılanı kullanır. */
     val quality: String? = null,
+    /** İzleyicinin donanımla çözebildiği video biçimleri; host yayını bunlardan seçer. Eski sürümlerde yoktur (VP8 kalır). */
+    val hardwareDecoders: List<String> = emptyList(),
 ) : Message
 
 @Serializable

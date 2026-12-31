@@ -1,6 +1,5 @@
 package org.percin.ultimatelink
 
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
 import io.ktor.network.selector.SelectorManager
 import kotlinx.coroutines.*
@@ -25,7 +24,7 @@ internal class ViewerOutcome(val end: ViewerEnd, val peer: DeviceInfo?)
 /** İzleyici rolünün arayüze yansıyan durumu; oturumlar arasında yaşar. Alanların açıklaması `AppController`'dadır. */
 internal class ViewerState {
     val pinPrompt = MutableStateFlow<PinPrompt?>(null)
-    val frame = MutableStateFlow<ImageBitmap?>(null)
+    val frame = MutableStateFlow<ScreenFrame?>(null)
     val videoSize = MutableStateFlow<IntSize?>(null)
     val hostNotice = MutableStateFlow<String?>(null)
     val streamInfo = MutableStateFlow("")
@@ -149,6 +148,7 @@ internal class ViewerSession(
                     null
                 },
                 quality = sentQuality.id,
+                hardwareDecoders = if (mode.streamsScreen) hardwareVideoDecoders() else emptyList(),
             ),
         )
         context.status.value = "${device.name} cihazında onay bekleniyor… Güvenlik kodu: ${channel.verificationCode}"
@@ -290,7 +290,7 @@ internal class ViewerSession(
     private fun showFrame(frame: Frame) {
         val image = decodeImage(frame.jpeg) ?: return
         state.videoSize.value = null // JPEG akışı (ya da WebRTC yedeği) aktif: bitmap çizilir.
-        state.frame.value = image
+        state.frame.value = ScreenFrame(image)
         state.streamInfo.value = "#${frame.seq} • ${frame.width}×${frame.height} • ${frame.jpeg.size / 1024} KB"
     }
 
@@ -342,8 +342,8 @@ private class ViewerMedia(
 
     private fun open(queue: Channel<Message>): MediaPeer? = createMediaViewer(
         onSignal = { queue.trySend(it) },
-        onFrame = { image, info ->
-            state.frame.value = image
+        onFrame = { frame, info ->
+            state.frame.value = frame
             MediaDiagnostics.setInfo(info)
         },
         onNativeVideo = { width, height, info ->

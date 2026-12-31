@@ -65,4 +65,8 @@ enum class StreamQuality(
 object MediaTuning {
     @kotlin.concurrent.Volatile
     var quality: StreamQuality = StreamQuality.BALANCED
+
+    /** İzleyicinin donanımla çözebildiği video biçimleri (`SessionRequest.hardwareDecoders`); eski sürümde boş. */
+    @kotlin.concurrent.Volatile
+    var viewerDecoders: List<String> = emptyList()
 }

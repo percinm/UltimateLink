@@ -1,6 +1,5 @@
 package org.percin.ultimatelink
 
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
 import io.ktor.network.selector.*
 import kotlinx.coroutines.*
@@ -91,7 +90,7 @@ class AppController {
     val incoming: StateFlow<IncomingRequest?> = approval.incoming
 
     /** İzleyici rolündeyken karşı ekranın son karesi. */
-    val frame: StateFlow<ImageBitmap?> = viewer.frame.asStateFlow()
+    val frame: StateFlow<ScreenFrame?> = viewer.frame.asStateFlow()
 
     init {
         MediaDiagnostics.onChange = { text ->
