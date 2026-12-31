@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.window.*
 import javax.imageio.ImageIO
 import kotlinx.coroutines.Dispatchers
@@ -105,22 +106,9 @@ fun main() = application {
     // Pencere tam ekranı: izleme ekranındaki düğme, F11 ya da işletim sisteminin kendi düğmesiyle değişir.
     PlatformUi.supportsWindowFullscreen = true
     val windowState = rememberWindowState()
-    LaunchedEffect(Unit) {
-        // Tam ekrandan çıkınca pencere önceki haline (ör. ekranı kaplamış) döner.
-        var before = WindowPlacement.Floating
-        PlatformUi.windowFullscreen.collect { wanted ->
-            val current = windowState.placement
-            if (wanted == (current == WindowPlacement.Fullscreen)) return@collect
-            if (wanted) before = current
-            windowState.placement = if (wanted) WindowPlacement.Fullscreen else before
-        }
-    }
-    LaunchedEffect(Unit) {
-        snapshotFlow { windowState.placement }.collect { PlatformUi.windowFullscreen.value = it == WindowPlacement.Fullscreen }
-    }
-
     // Ana pencere önde değilken gelen istek küçük pencerede gösterilir; öndeyse içindeki pencerede.
     var mainWindow by remember { mutableStateOf<java.awt.Window?>(null) }
+    FullscreenSync(windowState) { (mainWindow as? ComposeWindow)?.placement }
     var popup by remember { mutableStateOf<IncomingRequest?>(null) }
     LaunchedEffect(controller) {
         controller.incoming.collect { request -> popup = request?.takeIf { mainWindow?.isFocused != true } }

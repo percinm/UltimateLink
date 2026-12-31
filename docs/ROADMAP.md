@@ -111,6 +111,7 @@ Roller oturum bazında belirlenir.
 - **Düşük gecikme (`AppSettings.lowLatency`, varsayılan kapalı):** izleyicinin anahtarı; `SessionRequest.lowLatency` ve açık oturumda `LowLatencyEvent` ile host'a gider. Host: Mac'te düğme öncesi bekleme 50 ms yerine 12 ms, kısa metin pano yerine doğrudan karakter olayı (`DirectText.jvm.kt`). İzleyici: `WebRTC-ForcePlayoutDelay` 0/0; sonraki bağlantıda geçerli. Ölçüm (tek Windows bilgisayarda iki uç, 720p60): gönderimden gösterime ortanca 15,6 ms → 4,3 ms. `setJitterBufferTarget(0)` fark yaratmadı.
 - **Klavye, Mac host:** Mac olmayan izleyicide Ctrl+harf/rakam, Cmd olarak gider (gerçek Ctrl ekrandaki Ctrl düğmesiyle). `Robot` Mac'te tuşları Amerikan klavyesindeki yerlerine çevirdiğinden, Türkçe Q'da `i ı ş ğ ü ö ç` kendi tuşlarıyla yazılır (`TurkishKeys.jvm.kt`); diğer düzenlerde metin yolu kullanılır.
 - **Mac Dock menüsü (`MacDock.jvm.kt`):** "Arka planda çalıştır" pencereyi ve Dock simgesini gizler (`setActivationPolicy`, ana iş parçacığında); pencere menü çubuğundan açılınca simge geri gelir. Dock'un kendi "Çık" satırı uygulamayı tamamen kapatır.
+- **Tam ekrandan çıkış (`WindowFullscreen.kt`):** Compose, tam ekrandaki pencereye `Maximized` verilince tam ekranı kapatmaz; ekranı kaplamış pencerede önce `Floating`, sonra `Maximized` uygulanır.
 
 ## Klavye kısayolları
 - `RemoteShortcutEvent` (Ctrl/Alt/Shift/Meta + tuş). Meta host'ta Win tuşudur (macOS host'ta Cmd); izleyicideki Cmd de Win olarak gider.
