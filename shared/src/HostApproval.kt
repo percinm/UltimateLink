@@ -4,6 +4,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -85,7 +86,7 @@ internal class HostApproval(private val context: SessionContext) {
         }
         val request = IncomingRequest(peer.device, mode, peer.channel.verificationCode, MutableStateFlow(PinExchange.newPin()), address)
         // Tek bekleyen istek: yenisi gelince eskisinin penceresini ezmez, meşgul diye reddedilir.
-        if (!_incoming.compareAndSet(null, request)) {
+        if (!_incoming.compareAndSet(null, request) && !takeOver(request)) {
             return Approval(false, reason = "Başka bir bağlantı isteği yanıt bekliyor, biraz sonra tekrar deneyin")
         }
         PlatformUi.notifyIncomingRequest?.invoke(peer.device.name)
@@ -112,6 +113,19 @@ internal class HostApproval(private val context: SessionContext) {
             },
             known = known,
         )
+    }
+
+    /**
+     * PIN ekranını art arda sonuçsuz isteklerle meşgul eden adres, sorunsuz bir adrese yer açar. İlk isteğini yapan ya da
+     * PIN'i girmekte olan cihaz bundan etkilenmez.
+     */
+    private suspend fun takeOver(request: IncomingRequest): Boolean {
+        val pending = _incoming.value ?: return _incoming.compareAndSet(null, request)
+        if (!lockout.mayReplace(pending.address, request.address)) return false
+        pending.decision.complete(false)
+        // Süre dolarsa istek hâlâ yerindedir ve aşağıdaki atomik deneme başarısız olur.
+        withTimeoutOrNull(2_000) { _incoming.first { it !== pending } }
+        return _incoming.compareAndSet(null, request)
     }
 
     /** Host "Reddet" derse bekleyen okuma bağlantı kapanarak çözülür. */

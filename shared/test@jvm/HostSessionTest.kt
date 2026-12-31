@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import org.percin.ultimatelink.net.*
 import org.percin.ultimatelink.protocol.*
 import kotlin.test.*
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Host tarafını (`AppController.serve`) gerçek soket ve gerçek şifreli kanal üzerinden dener. Yalnızca 127.0.0.1'de boş bir
@@ -31,7 +32,10 @@ class HostSessionTest {
             }
     }
 
-    private fun hostTest(trusted: List<TrustedClient> = emptyList(), block: suspend CoroutineScope.(AppController, suspend (String) -> Client) -> Unit) =
+    private fun hostTest(
+        trusted: List<TrustedClient> = emptyList(),
+        block: suspend CoroutineScope.(AppController, suspend (String) -> Client) -> Unit,
+    ) =
         runBlocking {
             TrustStore.saveClients(trusted)
             val controller = AppController()
@@ -111,6 +115,55 @@ class HostSessionTest {
         assertTrue("Çok fazla" in response.reason.orEmpty(), response.reason)
     }
 
+    /** Yetersiz düzey, başka kanalın kanıtı ve süresi dolmuş kayıt PIN'i atlatamaz; host da bunlara kanıt vermez. */
+    @Test
+    fun invalidTrustProofsStillNeedPin() {
+        val token = PlatformStorage.newToken()
+        val now = PlatformStorage.nowMillis()
+        val clients = listOf(
+            TrustedClient("izleyen", "İ", token, SessionMode.VIEW, now),
+            TrustedClient("eski", "E", token, SessionMode.CONTROL, now - TrustStore.TRUST_TTL_MS - 1_000),
+        )
+        hostTest(clients) { controller, connect ->
+            suspend fun needsPin(id: String, binding: (Client) -> String) {
+                val client = connect(id)
+                client.request(TrustStore.proof(token, client.hello.challenge!!, id, SessionMode.INPUT_ONLY, binding(client)))
+                assertIs<PinRequired>(client.connection.receive())
+                client.connection.close()
+                controller.incoming.first { it == null }
+            }
+            needsPin("izleyen") { it.channel.binding }
+            needsPin("izleyen") { "baska-kanal" }
+            needsPin("eski") { it.channel.binding }
+            assertNull(controller.session.value)
+        }
+    }
+
+    /** Oturumsuz bağlantı Ping'lerle açık tutulamaz: bekleme süresi mesajlarla yenilenmez. */
+    @Test
+    fun idleConnectionCannotBeKeptAlive() = runBlocking {
+        val context = SessionContext(DeviceInfo("host", "Host"), CoroutineScope(Job()))
+        val selector = SelectorManager(Dispatchers.IO)
+        val server = aSocket(selector).tcp().bind(InetSocketAddress("127.0.0.1", 0))
+        try {
+            withTimeout(15_000) {
+                val client = ControlClient.open(selector, "127.0.0.1", (server.localAddress as InetSocketAddress).port)
+                val accepted = ControlConnection(server.accept(), HOST_MAX_PACKET)
+                val running = launch(Dispatchers.IO) { HostSession(context, HostApproval(context), accepted, idleTimeout = 2.seconds).run() }
+                client.send(Hello(DeviceInfo("a", "A")))
+                client.receive()
+                client.secureAsClient()
+                val pings = launch(Dispatchers.IO) { while (runCatching { client.send(Ping(1)) }.isSuccess) delay(200) }
+                while (client.receive() != null) Unit
+                pings.cancelAndJoin()
+                running.join()
+            }
+        } finally {
+            server.close()
+            selector.close()
+        }
+    }
+
     /** Biri PIN girerken güvenilen cihaz bağlanırsa, doğru PIN bile ikinci bir oturum açamaz ve güven kaydı oluşturmaz. */
     @Test
     fun onlyOneSessionOpensWhenRequestsOverlap() {
@@ -125,7 +178,13 @@ class HostSessionTest {
 
             val trusted = connect("b")
             trusted.request(TrustStore.proof(token, trusted.hello.challenge!!, "b", SessionMode.INPUT_ONLY, trusted.channel.binding))
-            assertTrue(assertIs<SessionResponse>(trusted.connection.receive()).accepted)
+            val accepted = assertIs<SessionResponse>(trusted.connection.receive())
+            assertTrue(accepted.accepted)
+            // PIN'siz kabul eden host belirteci bildiğini de kanıtlar.
+            assertEquals(
+                TrustStore.hostProof(token, trusted.hello.challenge!!, "b", SessionMode.INPUT_ONLY, trusted.channel.binding),
+                accepted.hostProof,
+            )
 
             val response = assertIs<SessionResponse>(slow.enter(request.pin.value))
             assertFalse(response.accepted)

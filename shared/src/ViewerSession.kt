@@ -62,6 +62,9 @@ internal class ViewerSession(
     private var inputs: Channel<RemoteInput>? = null
     private var clipboard: ClipboardLink? = null
     private var media: ViewerMedia? = null
+    /** Host bu bağlantıda PIN'i bildiğini kanıtladı. */
+    private var pinVerified = false
+
     private var sentQuality = StreamQuality.BALANCED
     private var sentLowLatency = false
 
@@ -160,9 +163,21 @@ internal class ViewerSession(
             context.status.value = "${device.name}: ${response.reason ?: "Reddedildi"}"
             return null
         }
+        if (!pinVerified && !provesTrust(response, token, hello, channel)) {
+            error(
+                "${device.name} kimliğini kanıtlayamadı, bağlanılmadı. İki cihazda da son sürüm kurulu olsun; " +
+                    "öyleyse ağda onu taklit eden biri olabilir",
+            )
+        }
         // Host "hatırla" dediyse verdiği belirteci sakla: sonraki bağlantılar onay sormadan kabul edilir.
         response.trustToken?.let { TrustStore.saveHostToken(device.id, it) }
         return response
+    }
+
+    /** PIN sormadan kabul eden host, daha önce verdiği belirteci bildiğini bu kanala özel bir kanıtla göstermelidir. */
+    private fun provesTrust(response: SessionResponse, token: String?, hello: Hello, channel: ChannelCrypto): Boolean {
+        val expected = TrustStore.hostProof(token ?: return false, hello.challenge ?: return false, context.self.id, mode, channel.binding)
+        return response.hostProof?.let { TrustStore.sameToken(it, expected) } == true
     }
 
     /** Host karar verene kadar bekler, isterse PIN'i sorar. Kullanıcı PIN girmekten vazgeçerse `null`. */
@@ -200,7 +215,10 @@ internal class ViewerSession(
         if (!state.usedPins.claim(pin)) error("Bu PIN daha önce denendi. Yeniden bağlanın ve ekranda görünen yeni PIN'i girin")
         val exchange = PinExchange(channel.binding, connection::send) { withTimeoutOrNull(15_000) { connection.receive() } }
         return when (val result = exchange.client(pin)) {
-            PinExchange.ClientResult.Ok -> null
+            PinExchange.ClientResult.Ok -> {
+                pinVerified = true
+                null
+            }
             PinExchange.ClientResult.Mismatch -> error("PIN doğrulanamadı; bağlantıya araya giren biri olabilir")
             is PinExchange.ClientResult.Interrupted -> result.message ?: error("Cihaz bağlantıyı kapattı")
         }

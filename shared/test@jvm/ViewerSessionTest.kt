@@ -18,7 +18,16 @@ class ViewerSessionTest {
         TestHome.install()
     }
 
-    private class Host(val connection: ControlConnection, val channel: ChannelCrypto, val request: SessionRequest) {
+    private class Host(
+        val connection: ControlConnection,
+        val channel: ChannelCrypto,
+        val request: SessionRequest,
+        private val challenge: String,
+        private val clientId: String,
+    ) {
+        /** PIN'siz kabul: [token] belirtecini bildiğini kanıtlayan gerçek host'un yanıtı. */
+        fun trusted(token: String) =
+            SessionResponse(true, hostProof = TrustStore.hostProof(token, challenge, clientId, request.mode, channel.binding))
         suspend fun askPin(pin: String, attemptsLeft: Int): PinExchange.HostResult {
             connection.send(PinRequired(attemptsLeft))
             return PinExchange(channel.binding, connection::send, connection::receive).host(pin)
@@ -44,10 +53,11 @@ class ViewerSessionTest {
                 controller.connect("127.0.0.1", (server.localAddress as InetSocketAddress).port, mode)
                 block(controller) {
                     val connection = ControlConnection(server.accept(), HOST_MAX_PACKET)
-                    assertIs<Hello>(connection.receive())
-                    connection.send(Hello(DeviceInfo(id, "Host $id"), PlatformStorage.newToken(), canControl))
+                    val client = assertIs<Hello>(connection.receive()).device.id
+                    val challenge = PlatformStorage.newToken()
+                    connection.send(Hello(DeviceInfo(id, "Host $id"), challenge, canControl))
                     val channel = assertNotNull(connection.secureAsHost())
-                    Host(connection, channel, assertIs<SessionRequest>(connection.receive()))
+                    Host(connection, channel, assertIs<SessionRequest>(connection.receive()), challenge, client)
                 }
             }
         } finally {
@@ -120,10 +130,42 @@ class ViewerSessionTest {
         attempt.cancel()
     }
 
+    /** Kayıtlı cihazın kimliğini kopyalayan ama belirteci bilmeyen host oturum açamaz ve belirteci değiştiremez. */
     @Test
-    fun jpegFramesAreAcknowledgedAndQualityChangesAreSent() = viewerTest("kare", SessionMode.VIEW) { controller, accept ->
-        val host = accept()
-        host.connection.send(SessionResponse(true, liveQuality = true, liveLatency = true))
+    fun impostorHostIsRejected() {
+        val forged = listOf<Host.() -> SessionResponse>(
+            { SessionResponse(true, trustToken = "sahte") },
+            { trusted("sahte").copy(trustToken = "sahte") },
+            { SessionResponse(true, trustToken = "sahte", hostProof = request.trustProof) },
+        )
+        for (response in forged) {
+            TrustStore.saveHostToken("taklit", "gercek")
+            viewerTest("taklit", SessionMode.INPUT_ONLY) { controller, accept ->
+                val host = accept()
+                host.connection.send(host.response())
+                controller.statusContaining("kimliğini kanıtlayamadı")
+                assertNull(controller.session.value)
+                assertEquals("gercek", TrustStore.hostToken("taklit"))
+                assertNull(host.connection.receive())
+            }
+        }
+        // Hiç eşleşilmemiş cihaz da PIN sormadan kabul edemez.
+        viewerTest("yabanci", SessionMode.INPUT_ONLY) { controller, accept ->
+            accept().connection.send(SessionResponse(true, trustToken = "sahte"))
+            controller.statusContaining("kimliğini kanıtlayamadı")
+            assertNull(controller.session.value)
+            assertNull(TrustStore.hostToken("yabanci"))
+        }
+    }
+
+    @Test
+    fun jpegFramesAreAcknowledgedAndQualityChangesAreSent() {
+        TrustStore.saveHostToken("kare", "belirtec")
+        viewerTest("kare", SessionMode.VIEW) { controller, accept -> checkFramesAndQuality(controller, accept()) }
+    }
+
+    private suspend fun checkFramesAndQuality(controller: AppController, host: Host) {
+        host.connection.send(host.trusted("belirtec").copy(liveQuality = true, liveLatency = true))
         controller.session.filterNotNull().first()
         val jpeg = ByteArrayOutputStream().also { ImageIO.write(BufferedImage(8, 4, BufferedImage.TYPE_INT_RGB), "jpg", it) }.toByteArray()
         host.connection.send(Frame(5, 8, 4, jpeg))
@@ -158,13 +200,16 @@ class ViewerSessionTest {
     fun lostSessionReconnectsWithStoredToken() = viewerTest("kopan", SessionMode.INPUT_ONLY) { controller, accept ->
         val first = accept()
         assertNull(first.request.trustProof)
+        val pin = async { first.askPin("654321", 3) }
+        controller.submitPin(controller.pinPrompt.filterNotNull().first(), "654321")
+        assertEquals(PinExchange.HostResult.OK, pin.await())
         first.connection.send(SessionResponse(true, trustToken = "belirtec"))
         controller.session.filterNotNull().first()
         first.connection.close()
         assertEquals("Host kopan", controller.reconnecting.filterNotNull().first().deviceName)
         val second = accept()
         assertNotNull(second.request.trustProof)
-        second.connection.send(SessionResponse(true))
+        second.connection.send(second.trusted("belirtec"))
         controller.session.filterNotNull().first()
         controller.disconnect()
         assertEquals(Bye("Kullanıcı kapattı"), second.next())

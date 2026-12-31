@@ -1,17 +1,25 @@
 package org.percin.ultimatelink
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import org.percin.ultimatelink.net.*
 import org.percin.ultimatelink.protocol.*
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
+
 
 /** Bu süre boyunca hiçbir şey gelmezse açık oturum ölü sayılır (izleyici 3 sn'de bir Ping gönderir). */
 private const val SILENCE_TIMEOUT_MS = 15_000L
 
-/** Oturum açılmadan önce bağlantının boşta kalabileceği süre. */
+/** Oturum açılmadan önce bağlantının toplam bekleyebileceği süre (PIN girilirken geçen süre sayılmaz). */
 private const val IDLE_TIMEOUT_MS = 60_000L
+
+/** Onay bekleyen kare sayısı birkaçı geçmez; fazlası bozuk ya da kötü niyetli izleyicidir. */
+private const val ACK_QUEUE_CAPACITY = 64
 
 /** Kimliği doğrulanmamış istemciye de gidebilir: bağlı cihazın adı yazılmaz. */
 private const val BUSY_REASON = "Cihaz meşgul: başka bir oturum açık"
@@ -21,6 +29,7 @@ internal class HostSession(
     private val context: SessionContext,
     private val approval: HostApproval,
     private val connection: ControlConnection,
+    private val idleTimeout: Duration = IDLE_TIMEOUT_MS.milliseconds,
 ) {
     /** Kabul edilen istek için açılan kaynaklar. [webrtc]: önce WebRTC denenecek. */
     private class Devices(val capturer: ScreenCapturer?, val injector: InputInjector?, val webrtc: Boolean)
@@ -35,17 +44,20 @@ internal class HostSession(
     private var media: MediaPeer? = null
     private var signals: Channel<Message>? = null
     private var jpegJob: Job? = null
-    private val acks = Channel<Long>(Channel.UNLIMITED)
+    private val acks = Channel<Long>(ACK_QUEUE_CAPACITY, BufferOverflow.DROP_OLDEST)
 
     private val reportedProblems = MutableStateFlow<Set<String>>(emptySet())
 
     suspend fun run() {
         try {
             val peer = handshake() ?: return
+            var idleLeft = idleTimeout
             while (true) {
-                // Oturum açılmadan önce bağlantı boşta tutulamaz.
-                val timeout = if (session == null) IDLE_TIMEOUT_MS else SILENCE_TIMEOUT_MS
+                // Oturum açılmadan önce bağlantı boşta tutulamaz: Ping gibi mesajlar bu süreyi yenilemez.
+                val waiting = TimeSource.Monotonic.markNow()
+                val timeout = if (session == null) idleLeft else SILENCE_TIMEOUT_MS.milliseconds
                 val message = withTimeoutOrNull(timeout) { connection.receive() } ?: break
+                if (session == null) idleLeft -= waiting.elapsedNow()
                 if (!handle(message, peer)) break
             }
         } catch (e: CancellationException) {
@@ -69,12 +81,13 @@ internal class HostSession(
             log("Hello alınamadı (${if (first == null) "sessiz/kapandı" else "beklenmeyen mesaj"})")
             return null
         }
-        log("Hello alındı (${first.device.name})")
         val device = first.device.sanitizedOrNull()
         if (device == null) {
-            context.status.value = "Gelen bağlantı reddedildi: geçersiz cihaz bilgisi (${first.device.name.take(40)})"
+            log("Hello alındı, cihaz bilgisi geçersiz")
+            context.status.value = "Gelen bağlantı reddedildi: geçersiz cihaz bilgisi"
             return null
         }
+        log("Hello alındı (${device.name})")
         if (device.protocolVersion != PROTOCOL_VERSION) {
             refuse("Protokol sürümü uyumsuz")
             return null
@@ -110,7 +123,7 @@ internal class HostSession(
             is RtcFailed -> return fallBackToJpeg()
             is StreamQualityEvent -> changeQuality(message)
             is LowLatencyEvent -> devices?.injector?.setLowLatency(message.enabled)
-            is FrameAck -> acks.trySend(message.seq)
+            is FrameAck -> if (jpegJob != null) acks.trySend(message.seq)
             is Ping -> connection.send(Pong(message.ts))
             is Bye -> return false
             else -> Unit
@@ -162,6 +175,9 @@ internal class HostSession(
                 heldKeys = ready.injector?.supportsHeldKeys == true,
                 search = ready.injector?.supportsSearch == true,
                 liveLatency = ready.injector != null,
+                hostProof = decision.known?.let {
+                    TrustStore.hostProof(it.token, peer.challenge, peer.device.id, mode, peer.channel.binding)
+                },
             ),
         )
         // Medya, SessionResponse gönderildikten SONRA başlar; izleyici ilk mesaj olarak onu bekler.

@@ -162,6 +162,8 @@ data class SessionResponse(
     val search: Boolean = false,
     /** Host [LowLatencyEvent] tanıyor. */
     val liveLatency: Boolean = false,
+    /** PIN sorulmadan kabul edildiyse host'un belirteci bildiğinin kanıtı (`TrustStore.hostProof`); izleyici bunsuz oturum açmaz. */
+    val hostProof: String? = null,
 ) : Message
 
 /** İzleyiciden host'a: açık oturumun görüntü kalitesi profilini (`StreamQuality.id`) değiştir. */

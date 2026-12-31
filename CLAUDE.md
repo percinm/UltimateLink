@@ -44,7 +44,7 @@ Only one session is active at a time; claim it with `SessionContext.claim()`.
 1. `net/Discovery.kt`: discovery runs in rounds (at startup and on refresh), using UDP broadcast plus a TCP subnet scan as fallback. It does not broadcast continuously. The scan probes with a real `Hello`, so hosts see connections that stop before key exchange.
 2. `net/Control.kt`: length-prefixed TCP packets, type 0 = JSON `Message`, type 1 = binary JPEG `Frame`.
 3. Plaintext `Hello` exchange, then ephemeral ECDH, after which every packet is AES-GCM encrypted (`net/SecureChannel.kt`). There is no plaintext fallback.
-4. `SessionRequest` → PIN shown on the host, or a stored trust token → `SessionResponse`. Neither is ever sent: the token is proven with an HMAC bound to the channel (`Trust.kt`), the PIN digit by digit with mutual commitments (`PinExchange.kt`). A PIN is good for one attempt only; never add a proof that can be brute-forced offline.
+4. `SessionRequest` → PIN shown on the host, or a stored trust token → `SessionResponse`. Neither is ever sent: the token is proven by both sides with an HMAC bound to the channel (`Trust.kt`; the viewer opens no session unless the PIN succeeded or `hostProof` matches), the PIN digit by digit with mutual commitments (`PinExchange.kt`). A PIN is good for one attempt only; never add a proof that can be brute-forced offline.
 5. Media starts only after `SessionResponse` is sent, because the viewer waits for that message first.
 
 ### Media

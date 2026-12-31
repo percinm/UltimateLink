@@ -19,6 +19,20 @@ class PinLockoutTest {
         assertFalse(lockout.isLockedOut("a"))
     }
 
+    /** PIN ekranını sonuçsuz istekle meşgul eden adres yer açar; ilk isteğini yapan cihazın yeri alınamaz. */
+    @Test
+    fun onlyCleanAddressReplacesAFailingOne() {
+        assertFalse(lockout.mayReplace("a", "b"))
+        lockout.recordFailure("a")
+        assertTrue(lockout.mayReplace("a", "b"))
+        assertFalse(lockout.mayReplace("b", "a"))
+        assertFalse(lockout.mayReplace("a", "a"))
+        lockout.recordFailure("b")
+        assertFalse(lockout.mayReplace("a", "b"))
+        clock += 6.minutes
+        assertFalse(lockout.mayReplace("a", "c"))
+    }
+
     @Test
     fun manyAddressesHitTheTotalLimit() {
         repeat(PinLockout.MAX_TOTAL) { lockout.recordFailure("adres-$it") }

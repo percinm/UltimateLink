@@ -148,6 +148,8 @@ mikrofonun gider.
 
 - **Şifreleme:** Kontrol kanalı her bağlantıda yeni anahtarla şifrelenir (ECDH P-256, AES-256-GCM). WebRTC görüntü ve
   sesi DTLS-SRTP kullanır. Şifre kurulamazsa bağlantı da kurulmaz.
+- **Karşı cihaz da kendini kanıtlar:** PIN'siz bağlantıda karşı cihaz, eşleşirken paylaşılan gizli anahtarı bildiğini gösterir. Adını
+  ve kimliğini kopyalayan sahte bir cihaza bağlanılmaz. Bunun için iki cihazda da güncel sürüm olmalıdır.
 - **PIN ağa çıkmaz:** İki cihaz PIN'i rakam rakam, karşılıklı taahhütle doğrular. Her PIN tek denemeliktir; arka arkaya
   yanlış denemeler 5 dakikalık kilide yol açar.
 - **Yetkiyi kontrol edilen cihaz denetler:** İzleme oturumundan gelen dokunuş ve tuşlar uygulanmaz.

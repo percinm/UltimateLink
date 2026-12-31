@@ -90,6 +90,13 @@ internal object TrustStore {
     fun proof(token: String, challenge: String, clientId: String, mode: SessionMode, binding: String): String =
         Hmac.hex(Hmac.hmacSha256(token.encodeToByteArray(), "$challenge|$clientId|${mode.name}|$binding".encodeToByteArray()))
 
+    /**
+     * Host'un karşı kanıtı: PIN'siz kabul eden host da belirteci bildiğini gösterir; kimliği kopyalayan sahte bir cihaz
+     * bunu üretemez. "host" etiketi, istemcinin kendi kanıtının geri yansıtılmasını önler.
+     */
+    fun hostProof(token: String, challenge: String, clientId: String, mode: SessionMode, binding: String): String =
+        Hmac.hex(Hmac.hmacSha256(token.encodeToByteArray(), "host|$challenge|$clientId|${mode.name}|$binding".encodeToByteArray()))
+
     /** Zamanlama farkından bilgi sızdırmayan karşılaştırma. */
     fun sameToken(a: String, b: String): Boolean {
         if (a.length != b.length) return false
