@@ -24,4 +24,12 @@ object VideoCodecs {
         codecs.sortedBy { codec ->
             preferred.indexOfFirst { it.equals(name(codec), ignoreCase = true) }.let { if (it < 0) preferred.size else it }
         }
+
+    private val H264_LEVEL = Regex("(profile-level-id=[0-9a-fA-F]{4})[0-9a-fA-F]{2}")
+
+    /**
+     * SDP'deki H.264 seviyesini 5.2'ye (4K'ya kadar) çıkarır. WebRTC 3.1 (720p) bildirir; Mac'in kodlayıcısı buna harfiyen uyar,
+     * 1080p'yi reddeder ve kütüphane sessizce işlemciyle VP8'e döner. Çözücüler seviyeye değil gelen akışa bakar.
+     */
+    fun raiseH264Level(sdp: String): String = H264_LEVEL.replace(sdp) { it.groupValues[1] + "34" }
 }

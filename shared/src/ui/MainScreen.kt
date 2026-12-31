@@ -35,6 +35,7 @@ fun MainScreen(controller: AppController) {
     // İzleyici rolündeyken tüm ekran uzak cihaza ayrılır.
     val viewer = session?.takeIf { it.role == SessionRole.VIEWER }
     if (viewer != null) {
+        LeaveFullscreenWhenClosed()
         if (viewer.mode == SessionMode.INPUT_ONLY) TouchpadScreen(viewer, controller) else ViewerScreen(viewer, controller)
         return
     }
@@ -52,6 +53,14 @@ fun MainScreen(controller: AppController) {
     incoming?.let { IncomingRequestDialog(it, onReject = { controller.reject(it) }) }
     val prompt by controller.pinPrompt.collectAsState()
     prompt?.let { p -> PinDialog(p, onAnswer = { controller.submitPin(p, it) }) }
+}
+
+/** Masaüstü: uzak ekran kapanınca (bağlantı kesilince) pencere tam ekrandan çıkar. */
+@Composable
+private fun LeaveFullscreenWhenClosed() {
+    DisposableEffect(Unit) {
+        onDispose { PlatformUi.windowFullscreen.value = false }
+    }
 }
 
 @Composable

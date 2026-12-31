@@ -204,11 +204,7 @@ private class MouseTracker(private val pointer: RemotePointer, private val forwa
 
     /** Yeni basılanlar DOWN (görüntünün dışındaysa gitmez), bırakılanlar UP olarak gider. */
     private fun updateButtons(buttons: PointerButtons, position: Offset) {
-        val now = buildSet {
-            if (buttons.isPrimaryPressed) add(PointerButton.LEFT)
-            if (buttons.isSecondaryPressed) add(PointerButton.RIGHT)
-            if (buttons.isTertiaryPressed) add(PointerButton.MIDDLE)
-        }
+        val now = buttons.held()
         val at = pointer.normalize(position)
         for (button in PointerButton.entries) {
             val isDown = button in now

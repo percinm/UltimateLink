@@ -4,6 +4,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import org.percin.ultimatelink.protocol.PointerAction
 import org.percin.ultimatelink.protocol.PointerButton
@@ -161,6 +162,7 @@ internal class TouchpadGestures(private val actions: TouchpadActions, private va
 internal fun Modifier.touchpad(gestures: TouchpadGestures, onTouched: () -> Unit): Modifier = pointerInput(gestures) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
+        if (down.type == PointerType.Mouse) return@awaitEachGesture // Gerçek fare: `touchpadMouse`.
         onTouched()
         gestures.begin(down.position, down.uptimeMillis, density)
         while (true) {

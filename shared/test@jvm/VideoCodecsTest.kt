@@ -51,4 +51,10 @@ class VideoCodecsTest {
         assertContains(text, "düşen kare 14.0 (son 2 sn: 4.0)")
         assertContains(text, "AV1 (MediaFoundation)")
     }
+
+    @Test
+    fun onlyTheH264LevelIsRaised() {
+        val sdp = "a=fmtp:96 packetization-mode=1;profile-level-id=640c1f\r\na=fmtp:98 profile-level-id=42e01f;x=1\r\na=fmtp:45 level-idx=5;profile=0\r\n"
+        assertEquals(sdp.replace("640c1f", "640c34").replace("42e01f", "42e034"), VideoCodecs.raiseH264Level(sdp))
+    }
 }

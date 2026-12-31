@@ -256,7 +256,9 @@ private fun KeyboardPanel(session: ActiveSession, controller: AppController, sti
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
             .imePadding()
-            .padding(8.dp),
+            .padding(8.dp)
+            .wrapContentWidth()
+            .widthIn(max = CONTENT_MAX_WIDTH),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         RemoteTextInput(

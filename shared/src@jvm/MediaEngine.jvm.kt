@@ -298,7 +298,7 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
 
     override fun handleSignal(message: Message) {
         when (message) {
-            is RtcAnswer -> applyRemote(message.sdp, RTCSdpType.ANSWER) {}
+            is RtcAnswer -> applyRemote(if (HostOs.isMac) VideoCodecs.raiseH264Level(message.sdp) else message.sdp, RTCSdpType.ANSWER) {}
             is RtcIce -> addIce(message)
             else -> Unit
         }

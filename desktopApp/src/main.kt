@@ -89,9 +89,13 @@ fun main() = application {
     PlatformUi.supportsWindowFullscreen = true
     val windowState = rememberWindowState()
     LaunchedEffect(Unit) {
+        // Tam ekrandan çıkınca pencere önceki haline (ör. ekranı kaplamış) döner.
+        var before = WindowPlacement.Floating
         PlatformUi.windowFullscreen.collect { wanted ->
-            val target = if (wanted) WindowPlacement.Fullscreen else WindowPlacement.Floating
-            if (windowState.placement != target) windowState.placement = target
+            val current = windowState.placement
+            if (wanted == (current == WindowPlacement.Fullscreen)) return@collect
+            if (wanted) before = current
+            windowState.placement = if (wanted) WindowPlacement.Fullscreen else before
         }
     }
     LaunchedEffect(Unit) {

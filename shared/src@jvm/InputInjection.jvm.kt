@@ -31,6 +31,11 @@ internal object HostScreen {
 private class JvmInputInjector : InputInjector {
     private val robot = Robot()
 
+    /** macOS: sürükleme ve çift tık için tam fare olayları; `null` ise [robot]. */
+    private val macMouse = MacMouse.create()
+
+    private fun moveTo(x: Int, y: Int) = macMouse?.move(x, y) ?: robot.mouseMove(x, y)
+
     override val supportsTouchpad: Boolean get() = true
 
     // Göreli hareket: kesirli konum tutulur (yavaş hareketlerde piksel kaybolmasın); fiziksel fare
@@ -53,7 +58,7 @@ private class JvmInputInjector : InputInjector {
         fy = (fy + dy).coerceIn(area.y.toDouble(), (area.y + area.height - 1).toDouble())
         val x = fx.roundToInt()
         val y = fy.roundToInt()
-        robot.mouseMove(x, y)
+        moveTo(x, y)
         lastSet = Point(x, y)
     }
 
@@ -77,11 +82,11 @@ private class JvmInputInjector : InputInjector {
 
     private fun press(button: PointerButton) {
         heldButtons += button
-        robot.mousePress(buttonMask(button))
+        macMouse?.press(button) ?: robot.mousePress(buttonMask(button))
     }
 
     private fun release(button: PointerButton) {
-        robot.mouseRelease(buttonMask(button))
+        macMouse?.release(button) ?: robot.mouseRelease(buttonMask(button))
         heldButtons -= button
     }
 
@@ -146,7 +151,7 @@ private class JvmInputInjector : InputInjector {
         val bounds = HostScreen.bounds()
         val x = bounds.x + (event.x.coerceIn(0f, 1f) * (bounds.width - 1)).roundToInt()
         val y = bounds.y + (event.y.coerceIn(0f, 1f) * (bounds.height - 1)).roundToInt()
-        robot.mouseMove(x, y)
+        moveTo(x, y)
         when (event.action) {
             PointerAction.MOVE -> Unit
             PointerAction.DOWN -> {

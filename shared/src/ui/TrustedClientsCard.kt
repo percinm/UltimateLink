@@ -24,7 +24,7 @@ fun TrustedClientsCard(controller: AppController) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Güvenilen cihazlar", style = MaterialTheme.typography.titleSmall)
             Text(
-                "Bu cihazlar, yanlarında yazan yöntem ve altındakiler için PIN'siz ve izinsiz bağlanır (Kontrol hepsini, Görüntüsüz izlemeyi de kapsar).",
+                "Bu cihazlar, yanlarında yazan yöntem ve altındakiler için kod (PIN) girmeden bağlanır (Kontrol hepsini, Görüntüsüz izlemeyi de kapsar).",
                 style = MaterialTheme.typography.bodySmall,
             )
             clients.forEach { client ->
@@ -50,13 +50,21 @@ private fun TrustedClientItem(client: TrustedClient, onForget: () -> Unit, onNev
         TextButton(onClick = onForget) { Text("Kaldır") }
     }
     SwitchRow(
-        title = "90 gün kullanılmazsa kaldır",
+        title = "Güven süresi dolmasın",
         detail = if (client.neverExpires) {
-            "Süresi dolmaz. Bu cihaz çalınır ya da ele geçirilirse kaydı elle kaldırman gerekir."
+            "Bu cihaz çalınır ya da ele geçirilirse kaydı elle kaldırman gerekir."
         } else {
-            "Son bağlantıdan 90 gün sonra PIN yeniden istenir."
+            "90 gün bağlanmazsa güven kaydı silinir."
         },
-        checked = !client.neverExpires,
-        onCheckedChange = { onNeverExpires(!it) },
+        checked = client.neverExpires,
+        onCheckedChange = onNeverExpires,
+    )
+    Text(
+        if (client.neverExpires) {
+            "PIN kodu: ${client.level.label} ve altındaki yöntemlerde hiç sorulmaz"
+        } else {
+            "PIN kodu: sorulmaz, 90 gün bağlanmazsa yeniden sorulur"
+        },
+        style = MaterialTheme.typography.bodySmall,
     )
 }

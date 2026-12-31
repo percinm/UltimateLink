@@ -16,15 +16,20 @@ import androidx.compose.ui.unit.dp
 
 // Birden çok ekranda kullanılan küçük bileşenler.
 
-/** Ana ekran ve Ayarlar'ın kaydırılabilir sayfa düzeni. */
+/** Düğme ve kartların en fazla genişliği: büyük pencerede uzamasınlar, küçük penceredeki boyutlarına yakın kalsınlar. */
+internal val CONTENT_MAX_WIDTH = 640.dp
+
+/** Ana ekran ve Ayarlar'ın kaydırılabilir sayfa düzeni; geniş pencerede içerik ortada durur. */
 @Composable
 internal fun PageList(content: LazyListScope.() -> Unit) {
     val state = rememberLazyListState()
-    Box(modifier = Modifier.fillMaxSize().safeContentPadding()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().safeContentPadding()) {
+        // Kenar boşluğu listenin içindedir: imleç boşluktayken de sayfa kaydırılabilir.
+        val side = ((maxWidth - CONTENT_MAX_WIDTH) / 2).coerceAtLeast(20.dp)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = state,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(horizontal = side, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             content = content,
         )
