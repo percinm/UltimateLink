@@ -19,6 +19,9 @@ interface MediaPeer {
     /** Host: [MediaTuning.quality] değişti, açık yayına uygula. */
     fun applyQuality() {}
 
+    /** Host: paylaşılacak ekran değişti, yakalamayı bağlantıyı koparmadan ona geçir. */
+    fun screenChanged() {}
+
     /** İzleyici: karşıdan bir ses parçası geldi mi? */
     val hasAudio: StateFlow<Boolean> get() = NO_AUDIO
 
@@ -36,21 +39,23 @@ expect fun hardwareVideoDecoders(): List<String>
 
 /**
  * Host eşi: ekranı yakalayıp teklifi üretir ve [onSignal] ile gönderir. Başlatılamazsa `null`.
- * Geri çağrılar herhangi bir iş parçacığından gelebilir.
+ * Geri çağrılar herhangi bir iş parçacığından gelebilir. [screen] verilirse ana yayına ek olarak yalnızca o ekranı,
+ * sessiz gönderir (ayrı pencere); desteklemeyen platformda `null`.
  */
-expect fun createMediaHost(onSignal: (Message) -> Unit, onState: (MediaState) -> Unit): MediaPeer?
+expect fun createMediaHost(onSignal: (Message) -> Unit, onState: (MediaState) -> Unit, screen: String? = null): MediaPeer?
 
 /**
  * İzleyici eşi: gelen teklife cevap üretir. Görüntüyü platforma göre iki yoldan verir:
  * bitmap çeviren platformlar (masaüstü) [onFrame] ile (bitmap, bilgi metni); yerel video yüzeyi
  * çizen platformlar (Android) [onNativeVideo] ile (genişlik, yükseklik, bilgi metni) yalnızca boyut bildirir
- * ve görüntüyü `RemoteVideoSurface` çizer. Başlatılamazsa `null`.
+ * ve görüntüyü `RemoteVideoSurface` çizer. Başlatılamazsa `null`. [extra]: ayrı penceredeki ek yayın (yalnızca masaüstü).
  */
 expect fun createMediaViewer(
     onSignal: (Message) -> Unit,
     onFrame: (ScreenFrame, String) -> Unit,
     onNativeVideo: (Int, Int, String) -> Unit,
     onState: (MediaState) -> Unit,
+    extra: Boolean = false,
 ): MediaPeer?
 
 /**

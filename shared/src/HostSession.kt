@@ -41,6 +41,12 @@ internal class HostSession(
     private var inputJob: Job? = null
     private var clipboard: ClipboardLink? = null
 
+    private var screens: ScreenShare? = null
+    private var screenJob: Job? = null
+
+    /** İzleyicinin ayrı pencerelerdeki ekranları. */
+    private var streams: ScreenStreams? = null
+
     private var media: MediaPeer? = null
     private var signals: Channel<Message>? = null
     private var jpegJob: Job? = null
@@ -122,6 +128,10 @@ internal class HostSession(
             is RtcAnswer, is RtcIce -> media?.handleSignal(message)
             is RtcFailed -> return fallBackToJpeg()
             is StreamQualityEvent -> changeQuality(message)
+            is SelectScreenEvent -> screens?.select(message.id)
+            is OpenScreenEvent -> streams?.open(message) ?: connection.send(CloseScreenEvent(message.stream))
+            is CloseScreenEvent -> streams?.close(message.stream)
+            is ScreenSignal -> streams?.handle(message)
             is LowLatencyEvent -> devices?.injector?.setLowLatency(message.enabled)
             is FrameAck -> if (jpegJob != null) acks.trySend(message.seq)
             is Ping -> connection.send(Pong(message.ts))
@@ -275,6 +285,7 @@ internal class HostSession(
         }
         val queue = context.signalQueue(connection)
         signals = queue
+        val available = createHostScreens() // Yakalama açılmadan: seçim ana ekrandan başlar.
         if (devices.webrtc) {
             // Görüntü kalitesini izleyici seçer; eski sürümden gelen istekte alan yoktur (Dengeli).
             MediaTuning.quality = StreamQuality.fromId(request.quality) ?: StreamQuality.BALANCED
@@ -285,11 +296,36 @@ internal class HostSession(
                 onState = { state -> if (state == MediaState.FAILED && devices.capturer == null) connection.close() },
             )
         }
-        return media != null || startJpeg("Ekran paylaşımı başlatılamadı")
+        if (media == null && !startJpeg("Ekran paylaşımı başlatılamadı")) return false
+        if (media != null) streams = available?.let { ScreenStreams(it, send = { message -> queue.trySend(message) }) }
+        available?.let { watchScreens(it, announce = request.screens) }
+        return true
+    }
+
+    /** Takılıp çıkarılan ekranları izler; listeyi yalnızca onu tanıyan izleyiciye gönderir ([announce]). */
+    private fun watchScreens(available: HostScreens, announce: Boolean) {
+        val share = ScreenShare(
+            available,
+            send = { if (announce) connection.send(it) },
+            onChange = { media?.screenChanged() },
+            separate = { streams != null },
+        )
+        screens = share
+        screenJob = context.scope.launch(Dispatchers.Default) {
+            try {
+                share.watch()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                log("ekranlar izlenemedi: ${e.describe()}")
+            }
+        }
     }
 
     /** İzleyici WebRTC kuramadı: JPEG akışına dön. */
     private suspend fun fallBackToJpeg(): Boolean {
+        streams?.closeAll()
+        streams = null
         media?.close()
         media = null
         if (session == null || jpegJob != null) return true
@@ -311,6 +347,7 @@ internal class HostSession(
         val quality = StreamQuality.fromId(event.quality) ?: return
         if (session?.mode?.streamsScreen != true) return
         MediaTuning.quality = quality
+        streams?.applyQuality()
         media?.applyQuality() ?: notifyViewer("Uyumlu (JPEG) akışta kalite ağ hızına göre kendiliğinden ayarlanır")
     }
 
@@ -323,7 +360,9 @@ internal class HostSession(
         }
         devices?.injector?.let { runCatching { it.releaseAll() } }
         clipboard?.stop()
+        screenJob?.cancel()
         jpegJob?.cancel()
+        streams?.closeAll()
         media?.close()
         signals?.close()
         devices?.capturer?.close()

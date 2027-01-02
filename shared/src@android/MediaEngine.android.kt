@@ -92,15 +92,16 @@ actual fun hardwareVideoDecoders(): List<String> = runCatching {
     HardwareVideoDecoderFactory(AndroidWebRtc.eglBase.eglBaseContext).supportedCodecs.map { it.name }.distinct()
 }.getOrDefault(emptyList())
 
-actual fun createMediaHost(onSignal: (Message) -> Unit, onState: (MediaState) -> Unit): MediaPeer? =
-    runCatching { AndroidHostPeer(onSignal, onState) }.getOrNull()
+actual fun createMediaHost(onSignal: (Message) -> Unit, onState: (MediaState) -> Unit, screen: String?): MediaPeer? =
+    if (screen != null) null else runCatching { AndroidHostPeer(onSignal, onState) }.getOrNull()
 
 actual fun createMediaViewer(
     onSignal: (Message) -> Unit,
     onFrame: (ScreenFrame, String) -> Unit,
     onNativeVideo: (Int, Int, String) -> Unit,
     onState: (MediaState) -> Unit,
-): MediaPeer? = runCatching {
+    extra: Boolean,
+): MediaPeer? = if (extra) null else runCatching {
     if (AndroidWebRtc.supported) AndroidWebRtc.initialize()
     AndroidViewerPeer(onSignal, onNativeVideo, onState)
 }.getOrNull()

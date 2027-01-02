@@ -143,6 +143,8 @@ data class SessionRequest(
     val hardwareDecoders: List<String> = emptyList(),
     /** İzleyici düşük gecikme istiyor (bkz. [LowLatencyEvent]). */
     val lowLatency: Boolean = false,
+    /** İzleyici [ScreenListEvent] tanıyor; `false` ise (eski sürüm) ekran listesi gönderilmez. */
+    val screens: Boolean = false,
 ) : Message
 
 @Serializable
@@ -176,6 +178,55 @@ data class StreamQualityEvent(val quality: String) : Message
 @SerialName("low_latency")
 data class LowLatencyEvent(val enabled: Boolean) : Message
 
+/** Host'un bir ekranı. [id] yalnızca host için anlamlıdır. */
+@Serializable
+data class ScreenInfo(val id: String, val width: Int, val height: Int, val primary: Boolean = false) {
+    companion object {
+        /** Seçimde tek ekran yerine: bütün ekranlar, masaüstündeki dizilişiyle tek görüntüde. */
+        const val ALL = "all"
+    }
+}
+
+/** Host'tan izleyiciye: bağlı ekranlar ve paylaşılanı. Yalnızca [SessionRequest.screens] ise; liste ya da seçim değişince yinelenir. */
+@Serializable
+@SerialName("screens")
+data class ScreenListEvent(
+    val screens: List<ScreenInfo>,
+    val selected: String,
+    /** Host [OpenScreenEvent] tanıyor: ekranlar ayrı pencerelerde açılabilir. */
+    val separate: Boolean = false,
+) : Message
+
+/** Bu kadar ekrandan fazlası gerçek değildir. */
+private const val MAX_SCREENS = 16
+
+/** Host'tan gelen listeyi sınırlar: her ekran bir menü satırı, ayrı pencerelerde de bir pencere ve yayın demektir. */
+fun ScreenListEvent.sanitized(): ScreenListEvent =
+    copy(screens = screens.filter { it.id.length in 1..256 && it.width in 1..32_768 && it.height in 1..32_768 }.distinctBy { it.id }.take(MAX_SCREENS))
+
+/** İzleyiciden host'a: bu ekranı paylaş ([ScreenInfo.id] ya da [ScreenInfo.ALL]). Yalnızca [ScreenListEvent] gönderen host'a. */
+@Serializable
+@SerialName("select_screen")
+data class SelectScreenEvent(val id: String) : Message
+
+/**
+ * İzleyiciden host'a: [screen] ekranını ([ScreenInfo.id]) ana yayına ek, ayrı bir WebRTC yayınıyla gönder. Yalnızca
+ * [ScreenListEvent.separate] ise. [stream]: izleyicinin verdiği, oturumda yinelenmeyen numara.
+ */
+@Serializable
+@SerialName("open_screen")
+data class OpenScreenEvent(val stream: Int, val screen: String) : Message
+
+/** İki yönlü: ek yayın kapandı (izleyici penceresini kapattı) ya da açılamadı (host). */
+@Serializable
+@SerialName("close_screen")
+data class CloseScreenEvent(val stream: Int) : Message
+
+/** İki yönlü: ek yayının sinyalleşmesi. */
+@Serializable
+@SerialName("screen_signal")
+data class ScreenSignal(val stream: Int, val signal: RtcSignal) : Message
+
 @Serializable
 @SerialName("ping")
 data class Ping(val ts: Long = 0) : Message
@@ -198,16 +249,19 @@ data class Bye(val reason: String? = null) : Message
 
 /** WebRTC sinyalleşmesi (kontrol kanalı üzerinden): host teklif verir, izleyici cevaplar. */
 @Serializable
+sealed interface RtcSignal : Message
+
+@Serializable
 @SerialName("rtc_offer")
-data class RtcOffer(val sdp: String) : Message
+data class RtcOffer(val sdp: String) : RtcSignal
 
 @Serializable
 @SerialName("rtc_answer")
-data class RtcAnswer(val sdp: String) : Message
+data class RtcAnswer(val sdp: String) : RtcSignal
 
 @Serializable
 @SerialName("rtc_ice")
-data class RtcIce(val sdpMid: String? = null, val sdpMLineIndex: Int = 0, val candidate: String) : Message
+data class RtcIce(val sdpMid: String? = null, val sdpMLineIndex: Int = 0, val candidate: String) : RtcSignal
 
 /** İzleyiciden host'a: WebRTC kurulamadı, JPEG akışına dön. */
 @Serializable
@@ -248,6 +302,8 @@ data class RemotePointerEvent(
     val y: Float,
     val button: PointerButton = PointerButton.LEFT,
     val scrollY: Float = 0f,
+    /** Ayrı penceredeki ekran ([ScreenInfo.id]); `null`: ana yayında görünen. */
+    val screen: String? = null,
 ) : RemoteInput
 
 enum class SpecialKey {

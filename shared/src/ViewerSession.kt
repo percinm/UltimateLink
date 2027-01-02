@@ -15,7 +15,10 @@ private const val HEARTBEAT_INTERVAL_MS = 3_000L
 private const val SILENCE_TIMEOUT_MS = 12_000L
 
 /** WebRTC bu sürede bağlanamazsa host'a JPEG akışına dönmesi söylenir. */
-private const val WEBRTC_TIMEOUT_MS = 10_000L
+internal const val WEBRTC_TIMEOUT_MS = 10_000L
+
+/** Host bildirimi araç çubuğunda gösterilir: uzun metin ekranı kaplamasın. */
+private const val MAX_NOTICE = 300
 
 internal enum class ViewerEnd { NOT_CONNECTED, ENDED, LOST }
 
@@ -27,6 +30,11 @@ internal class ViewerState {
     val frame = MutableStateFlow<ScreenFrame?>(null)
     val videoSize = MutableStateFlow<IntSize?>(null)
     val hostNotice = MutableStateFlow<String?>(null)
+    val screens = MutableStateFlow<ScreenListEvent?>(null)
+
+    /** Ayrı pencereler açıksa kullanıcının kapattığı ekranlar, kapalıysa `null`. Yeniden bağlanınca korunur. */
+    val separate = MutableStateFlow<Set<String>?>(null)
+    val windows = MutableStateFlow<List<ScreenWindow>>(emptyList())
     val streamInfo = MutableStateFlow("")
     val audioAvailable = MutableStateFlow(false)
 
@@ -61,7 +69,10 @@ internal class ViewerSession(
 
     private var inputs: Channel<RemoteInput>? = null
     private var clipboard: ClipboardLink? = null
+    private var signals: Channel<Message>? = null
     private var media: ViewerMedia? = null
+    private var windows: ScreenWindows? = null
+
     /** Host bu bağlantıda PIN'i bildiğini kanıtladı. */
     private var pinVerified = false
 
@@ -155,6 +166,7 @@ internal class ViewerSession(
                 quality = sentQuality.id,
                 lowLatency = sentLowLatency,
                 hardwareDecoders = if (mode.streamsScreen) hardwareVideoDecoders() else emptyList(),
+                screens = mode.streamsScreen,
             ),
         )
         context.status.value = "${device.name} cihazında onay bekleniyor… Güvenlik kodu: ${channel.verificationCode}"
@@ -232,6 +244,8 @@ internal class ViewerSession(
             search = response.search,
             liveLatency = response.liveLatency,
         )
+        // Oturum duyurulmadan önce: arayüzün göndereceği ilk olay kaybolmasın.
+        if (mode.allowsInput) inputs = Channel<RemoteInput>(Channel.UNLIMITED).also { state.inputs.value = it }
         if (!context.claim(active)) {
             runCatching { connection.send(Bye("Cihaz meşgul")) }
             error("Bu cihazda başka bir oturum açık")
@@ -244,14 +258,17 @@ internal class ViewerSession(
 
     private fun CoroutineScope.startJobs(active: ActiveSession) {
         val connection = active.connection
-        media = ViewerMedia(context, state, this, connection)
-        if (mode.allowsInput) {
-            val queue = Channel<RemoteInput>(Channel.UNLIMITED)
-            inputs = queue
-            state.inputs.value = queue
-            clipboard = ClipboardLink(context.scope) { text -> queue.trySend(ClipboardEvent(text)) }.also { it.start() }
+        // Bütün yayınların sinyalleşmesi tek kuyruktan, sırayla gider.
+        val queue = context.signalQueue(connection)
+        signals = queue
+        media = ViewerMedia(state, this, queue)
+        val extra = ScreenWindows(state, send = { queue.trySend(it) })
+        windows = extra
+        jobs += launch(Dispatchers.Default) { extra.run() }
+        inputs?.let { events ->
+            clipboard = ClipboardLink(context.scope) { text -> events.trySend(ClipboardEvent(text)) }.also { it.start() }
             jobs += launch {
-                for (event in queue) if (!connection.sendOrClose(event)) break
+                for (event in events) if (!connection.sendOrClose(event)) break
             }
         }
         jobs += launch(Dispatchers.Default) {
@@ -294,7 +311,9 @@ internal class ViewerSession(
                     connection.send(FrameAck(message.seq))
                 }
                 is RtcOffer, is RtcIce -> media?.handle(message)
-                is HostNotice -> state.hostNotice.value = message.text
+                is HostNotice -> state.hostNotice.value = message.text.take(MAX_NOTICE).ifBlank { null } // Boş metin: sorun geçti.
+                is ScreenListEvent -> state.screens.value = message.sanitized()
+                is ScreenSignal, is CloseScreenEvent -> windows?.handle(message)
                 is ClipboardEvent -> clipboard?.onRemote(message.text)
                 is Ping -> connection.send(Pong(message.ts))
                 is Bye -> {
@@ -332,24 +351,24 @@ internal class ViewerSession(
             state.videoSize.value = null
         }
         state.hostNotice.value = null
+        state.screens.value = null
         state.inputs.update { if (it === inputs) null else it }
         inputs?.close()
         clipboard?.stop()
         frames.close()
         jobs.forEach { it.cancel() }
         media?.close()
+        signals?.close()
         session?.let { context.release(it) }
     }
 }
 
 /** İzleyicinin WebRTC tarafı: ilk teklifte kurulur, kurulamazsa host'a JPEG akışına dönmesini söyler. */
 private class ViewerMedia(
-    private val context: SessionContext,
     private val state: ViewerState,
     private val scope: CoroutineScope,
-    private val connection: ControlConnection,
+    private val queue: Channel<Message>,
 ) {
-    private var signals: Channel<Message>? = null
     private var peer: MediaPeer? = null
     private var audio: Job? = null
     private var watchdog: Job? = null
@@ -357,8 +376,7 @@ private class ViewerMedia(
 
     fun handle(message: Message) {
         if (message is RtcOffer) state.streamInfo.value = "WebRTC: teklif alındı, bağlanılıyor…"
-        val queue = signals ?: context.signalQueue(connection).also { signals = it }
-        val viewer = peer ?: open(queue)
+        val viewer = peer ?: open()
         if (viewer == null) {
             queue.trySend(RtcFailed("WebRTC başlatılamadı"))
             return
@@ -372,7 +390,7 @@ private class ViewerMedia(
         }
     }
 
-    private fun open(queue: Channel<Message>): MediaPeer? = createMediaViewer(
+    private fun open(): MediaPeer? = createMediaViewer(
         onSignal = { queue.trySend(it) },
         onFrame = { frame, info ->
             state.frame.value = frame
@@ -405,6 +423,5 @@ private class ViewerMedia(
         peer?.close()
         if (state.media === peer) state.media = null
         state.audioAvailable.value = false
-        signals?.close()
     }
 }

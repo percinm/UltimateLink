@@ -7,5 +7,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 // TODO (Faz 3b): MediaProjection + foreground service ile ekran paylaşımı.
 actual fun createScreenCapturer(): ScreenCapturer? = null
 
+actual fun createHostScreens(): HostScreens? = null
+
 actual fun decodeImage(bytes: ByteArray): ImageBitmap? =
     runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()

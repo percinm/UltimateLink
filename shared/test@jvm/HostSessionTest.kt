@@ -96,6 +96,27 @@ class HostSessionTest {
         controller.session.first { it == null }
     }
 
+    /** Giriş yapmamış ya da görüntüsüz moddaki cihaz ekran yayını açtıramaz; denemesi oturumu da bozmaz. */
+    @Test
+    fun screensCannotBeOpenedWithoutAScreenSession() = hostTest { controller, connect ->
+        if (headless) return@hostTest
+        val client = connect("a")
+        suspend fun attack() {
+            client.connection.send(OpenScreenEvent(1, HostScreen.displays().first().id))
+            client.connection.send(ScreenSignal(1, RtcOffer("v=0")))
+            client.connection.send(SelectScreenEvent(ScreenInfo.ALL))
+            client.connection.send(Ping(3))
+            assertEquals(CloseScreenEvent(1), client.connection.receive())
+            assertEquals(Pong(3), client.connection.receive())
+        }
+        attack()
+        client.request()
+        assertIs<PinRequired>(client.connection.receive())
+        assertTrue(assertIs<SessionResponse>(client.enter(controller.incoming.filterNotNull().first().pin.value)).accepted)
+        attack()
+        assertNotNull(controller.session.value)
+    }
+
     /** İki yanlış denemeden sonra geçersiz paketle kaçmak da başarısızlık sayılır. */
     @Test
     fun abortingWithBrokenPacketStillLocksOut() = hostTest { controller, connect ->

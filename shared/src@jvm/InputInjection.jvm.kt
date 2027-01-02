@@ -9,21 +9,6 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Yakalanan ve fareyle kontrol edilen ekran aynı olmalı. İndeks ULTIMATELINK_SCREEN ortam
- * değişkeniyle (0, 1, ...) değiştirilebilir; varsayılan 0.
- */
-internal object HostScreen {
-    val index: Int = System.getenv("ULTIMATELINK_SCREEN")?.toIntOrNull() ?: 0
-
-    fun bounds(): Rectangle {
-        val devices = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
-        val device = devices.getOrNull(index.coerceIn(0, (devices.size - 1).coerceAtLeast(0)))
-            ?: GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
-        return device.defaultConfiguration.bounds
-    }
-}
-
-/**
  * java.awt.Robot ile fare ve klavye enjeksiyonu.
  * Notlar: macOS'ta Accessibility izni gerekir; Windows'ta yönetici (UAC) pencerelerine ve kilit
  * ekranına girdi gönderilemez; Wayland'de çalışmaz.
@@ -61,28 +46,13 @@ private class JvmInputInjector : InputInjector {
             fx = current.x.toDouble()
             fy = current.y.toDouble()
         }
-        val area = desktopArea()
+        val area = HostScreen.displays().map { it.bounds }.union() ?: return
         fx = (fx + dx).coerceIn(area.x.toDouble(), (area.x + area.width - 1).toDouble())
         fy = (fy + dy).coerceIn(area.y.toDouble(), (area.y + area.height - 1).toDouble())
         val x = fx.roundToInt()
         val y = fy.roundToInt()
         moveTo(x, y)
         lastSet = Point(x, y)
-    }
-
-    private var area = Rectangle()
-    private var areaReadAt = 0L
-
-    /** Tüm ekranların birleşimi. Ekran listesi her fare olayında sorulmasın diye bir saniye saklanır. */
-    private fun desktopArea(): Rectangle {
-        val now = System.nanoTime()
-        if (area.isEmpty || now - areaReadAt > 1_000_000_000L) {
-            area = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
-                .map { it.defaultConfiguration.bounds }
-                .reduceOrNull { all, next -> all.union(next) } ?: Rectangle(0, 0, 1, 1)
-            areaReadAt = now
-        }
-        return area
     }
 
     /** Şu an basılı tutulan düğmeler: oturum koparsa [releaseAll] bırakır. */
@@ -181,10 +151,13 @@ private class JvmInputInjector : InputInjector {
     }
 
     override fun inject(event: RemotePointerEvent) {
-        val bounds = HostScreen.bounds()
-        val x = bounds.x + (event.x.coerceIn(0f, 1f) * (bounds.width - 1)).roundToInt()
-        val y = bounds.y + (event.y.coerceIn(0f, 1f) * (bounds.height - 1)).roundToInt()
-        moveTo(x, y)
+        val point = HostScreen.pointAt(event.x, event.y, event.screen)
+        if (point == null) {
+            // Ekran sürükleme sırasında kayboldu: düğme basılı kalmasın.
+            if (event.action == PointerAction.UP && event.button in heldButtons) release(event.button)
+            return
+        }
+        moveTo(point.x, point.y)
         when (event.action) {
             PointerAction.MOVE -> Unit
             PointerAction.DOWN -> {

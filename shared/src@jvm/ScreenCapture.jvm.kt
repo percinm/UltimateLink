@@ -17,7 +17,7 @@ import javax.imageio.ImageWriter
 import javax.imageio.stream.MemoryCacheImageOutputStream
 
 /**
- * java.awt.Robot ile birincil ekranı yakalar.
+ * java.awt.Robot ile paylaşılan ekranı ([HostScreen]) yakalar.
  * Notlar: macOS'ta Screen Recording izni gerekir (yoksa boş/duvar kâğıdı görünür);
  * Linux'ta Wayland oturumlarında Robot siyah kare verir (X11 çalışır) → Faz 5'te PipeWire.
  */

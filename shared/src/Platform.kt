@@ -26,6 +26,9 @@ object PlatformUi {
     /** Masaüstünde `true`: pencere tam ekranı ve gerçek fare düğmeleri desteklenir (izleme ekranında tam ekran düğmesi görünür). */
     var supportsWindowFullscreen: Boolean = false
 
+    /** Masaüstünde `true`: karşıdaki ekranlar ayrı pencerelerde açılabilir ([AppController.screenWindows]). */
+    var supportsScreenWindows: Boolean = false
+
     /** Sistem çubuklarını (durum/gezinme) gizler ya da gösterir. Android'de MainActivity bağlar. */
     var setFullscreen: (Boolean) -> Unit = {}
 

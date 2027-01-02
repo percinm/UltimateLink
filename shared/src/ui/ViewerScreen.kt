@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.percin.ultimatelink.*
 import org.percin.ultimatelink.protocol.*
@@ -61,7 +62,7 @@ internal fun ViewerScreen(session: ActiveSession, controller: AppController) {
     val videoSize by controller.videoSize.collectAsState()
     // Kare burada okunmaz: yalnızca boyutu değişince yeniden oluşturulur, kendisi çizim aşamasında okunur.
     val frame = controller.frame.collectAsState()
-    val frameSize by remember(frame) { derivedStateOf { frame.value?.let { IntSize(it.width, it.height) } } }
+    val frameSize by rememberFrameSize(frame)
     val pointer = remember(controller) { RemotePointer(controller::sendPointer) }
     SideEffect {
         // Yerel video yüzeyi çiziliyorsa (WebRTC, Android) onun boyutu; değilse bitmap kare.
@@ -132,7 +133,7 @@ internal fun ViewerScreen(session: ActiveSession, controller: AppController) {
  * odak geri alınır.
  */
 @Composable
-private fun Modifier.remoteKeyboard(
+internal fun Modifier.remoteKeyboard(
     session: ActiveSession,
     controller: AppController,
     focus: FocusRequester,
@@ -172,12 +173,17 @@ private fun NativeVideo(video: IntSize, box: IntSize, fill: Boolean) {
     RemoteVideoSurface(size, fill = fill)
 }
 
+/** Karenin yalnızca boyutu: her yeni karede değil, boyut değişince yeniden oluşturma tetikler. */
+@Composable
+internal fun rememberFrameSize(frame: State<ScreenFrame?>): State<IntSize?> =
+    remember(frame) { derivedStateOf { frame.value?.let { IntSize(it.width, it.height) } } }
+
 /**
  * Bitmap kare. [frame] yalnızca çizimde okunur: yeni kare yeniden oluşturma tetiklemez, yalnızca yeniden çizdirir.
  * Çizilen her zaman [latest]'in son karesidir; [frame] ondan geride kalmış olabilir ve eski karenin belleği bırakılmıştır.
  */
 @Composable
-private fun FrameImage(frame: State<ScreenFrame?>, latest: StateFlow<ScreenFrame?>, fill: Boolean) {
+internal fun FrameImage(frame: State<ScreenFrame?>, latest: StateFlow<ScreenFrame?>, fill: Boolean) {
     Canvas(modifier = Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Uzak ekran" }) {
         if (frame.value == null) return@Canvas
         videoFrameLock { latest.value?.let { drawScreen(it, fill) } }
@@ -211,7 +217,7 @@ private fun ViewerToolbar(
     var open by remember { mutableStateOf(true) }
     val audioAvailable by controller.audioAvailable.collectAsState()
     val audioMuted by controller.audioMuted.collectAsState()
-    Surface(modifier = modifier, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)) {
+    ToolbarSurface(modifier) {
         // Dar ekranda (dik telefon) düğmeler sıkışıp kaybolmasın diye alt satıra geçer.
         FlowRow(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -225,6 +231,7 @@ private fun ViewerToolbar(
                     KeyButton("▼") { onScroll(3f) }
                     KeyButton(if (keyboardOpen) "Klavye ✕" else "Klavye", onToggleKeyboard)
                 }
+                ScreenButton(controller, onMenuClosed)
                 if (session.liveQuality) QualityButton(onMenuClosed)
                 if (session.liveLatency) LowLatencyChip(onMenuClosed)
                 Button(
@@ -233,19 +240,33 @@ private fun ViewerToolbar(
                 ) { Text("Kes") }
             }
             SpeakerButton(muted = audioMuted, available = audioAvailable, onClick = { controller.setAudioMuted(!audioMuted) })
-            if (PlatformUi.supportsWindowFullscreen) {
-                val windowFullscreen by PlatformUi.windowFullscreen.collectAsState()
-                ToolbarTextButton(if (windowFullscreen) "Pencere (F11)" else "Tam ekran (F11)") {
-                    PlatformUi.windowFullscreen.value = !windowFullscreen
-                }
-            }
+            if (PlatformUi.supportsWindowFullscreen) FullscreenButton(PlatformUi.windowFullscreen)
             ToolbarTextButton(if (open) "▴" else "☰") { open = !open }
         }
     }
 }
 
+/** Masaüstü: [fullscreen] hangi pencereninse onu tam ekran yapar ya da geri döndürür. */
 @Composable
-private fun ToolbarTextButton(label: String, onClick: () -> Unit) {
+internal fun FullscreenButton(fullscreen: MutableStateFlow<Boolean>, onChanged: () -> Unit = {}) {
+    val active by fullscreen.collectAsState()
+    ToolbarTextButton(if (active) "Pencere (F11)" else "Tam ekran (F11)") {
+        fullscreen.value = !active
+        onChanged()
+    }
+}
+
+/** Uzak görüntünün üstünde duran yarı saydam çubuk. */
+@Composable
+internal fun ToolbarSurface(modifier: Modifier, content: @Composable () -> Unit) = Surface(
+    modifier = modifier,
+    shape = RoundedCornerShape(24.dp),
+    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+    content = content,
+)
+
+@Composable
+internal fun ToolbarTextButton(label: String, onClick: () -> Unit) {
     TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text(label) }
 }
 
@@ -300,6 +321,52 @@ private fun QualityButton(onClosed: () -> Unit) {
         }
     }
 }
+
+/** Host'ta birden çok ekran varsa hangisinin görüneceği: tek tek ya da hepsi bir arada. Liste ekran sayısıyla uzar. */
+@Composable
+private fun ScreenButton(controller: AppController, onClosed: () -> Unit) {
+    val state by controller.screens.collectAsState()
+    val screens = state?.screens.orEmpty()
+    if (screens.size < 2) return
+    val selected = state?.selected
+    val hidden by controller.separateScreens.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    fun close() {
+        open = false
+        onClosed()
+    }
+    Box {
+        val number = screens.indexOfFirst { it.id == selected } + 1
+        KeyButton("Ekran: ${if (number > 0) number.toString() else "Hepsi"}") { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = ::close) {
+            (screens.map { it.id } + ScreenInfo.ALL).forEachIndexed { index, id ->
+                DropdownMenuItem(
+                    text = { Text(screens.getOrNull(index)?.let { screenLabel(index + 1, it) } ?: "Hepsi") },
+                    trailingIcon = { if (id == selected) Text("✓") },
+                    onClick = {
+                        controller.selectScreen(id)
+                        close()
+                    },
+                )
+            }
+            if (PlatformUi.supportsScreenWindows && state?.separate == true) {
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text("Ayrı pencereler") },
+                    trailingIcon = { if (hidden?.isEmpty() == true) Text("✓") },
+                    onClick = {
+                        controller.toggleSeparateScreens()
+                        close()
+                    },
+                )
+            }
+        }
+    }
+}
+
+internal fun screenLabel(number: Int, screen: ScreenInfo): String =
+    "$number: ${screen.width}×${screen.height}" +
+        (if (screen.height > screen.width) ", dikey" else "") + (if (screen.primary) " (ana ekran)" else "")
 
 /** Düşük gecikme anahtarı: tıklama ve yazı hemen, görüntü sonraki bağlantıda hızlanır. */
 @Composable

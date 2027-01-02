@@ -180,9 +180,25 @@ class ViewerSessionTest {
         assertEquals(LowLatencyEvent(wanted), host.connection.receive().let { if (it is Ping) host.connection.receive() else it })
         host.connection.send(Ping(9))
         assertEquals(Pong(9), host.next())
-        host.connection.send(Bye())
+        host.connection.send(ScreenListEvent(listOf(ScreenInfo("a", 1920, 1080, primary = true), ScreenInfo("b", 1080, 1920)), "a"))
+        assertEquals("a", controller.screens.filterNotNull().first().selected)
+        controller.selectScreen("b")
+        assertEquals(SelectScreenEvent("b"), host.connection.receive().let { if (it is Ping) host.connection.receive() else it })
+        // Ayrı pencereler: diğer ekran için yayın istenir, pencere kapanınca yayın da kapatılır.
+        host.connection.send(ScreenListEvent(listOf(ScreenInfo("a", 1920, 1080, primary = true), ScreenInfo("b", 1080, 1920)), "b", separate = true))
+        controller.screens.first { it?.separate == true }
+        controller.toggleSeparateScreens()
+        assertEquals(OpenScreenEvent(1, "a"), host.next())
+        controller.closeScreenWindow(controller.screenWindows.first { it.isNotEmpty() }.single())
+        assertEquals(CloseScreenEvent(1), host.next())
+        assertNull(controller.separateScreens.value)
+        controller.toggleSeparateScreens()
+        assertEquals(OpenScreenEvent(2, "a"), host.next())
+        host.connection.send(Bye("bitti"))
         controller.session.first { it == null }
+        controller.screenWindows.first { it.isEmpty() }
         assertNull(controller.frame.value)
+        assertNull(controller.screens.value)
     }
 
     /** Bağlantıyı bu taraf kapatınca bekleyen okuma "kapandı" (`null`) görmeli; iptal sayılırsa oturum sonu işlenmez. */

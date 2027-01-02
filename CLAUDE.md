@@ -53,6 +53,8 @@ WebRTC is preferred, signalled over the control channel (`Rtc*` messages). If it
 - Android: `org.webrtc`; video is drawn natively by `RemoteVideoSurface`. As a host it has no JPEG fallback, so a WebRTC failure ends the session.
 - iOS: viewer only, JPEG only.
 
+The shared screen lives in `HostScreen` (JVM) and is used by both capture and pointer injection; never pick a screen elsewhere. Screen switches and `CaptureWatch` restarts (the OS can end capture while the session stays healthy) both go through `HostPeer.replaceCapture()`. On macOS never use libwebrtc's full-desktop source (-1), it misplaces partial updates; `JoinedScreens` joins per-screen captures instead. "Ayrı pencereler" (`ScreenWindows.kt`) opens one extra `HostPeer`/`ViewerPeer` pair per additional screen over the same session; streams are keyed by number, never by screen id.
+
 `SdpTuning.ENABLED` is deliberately `false`: SDP rewriting led to connections with no video. Bitrate is set through sender parameters instead (`StreamQuality`, `SenderTuning.jvm.kt`, which uses reflection).
 
 ### Platform integration

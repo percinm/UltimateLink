@@ -1,10 +1,6 @@
 package org.percin.ultimatelink
 
 import androidx.compose.runtime.*
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -105,6 +101,7 @@ fun main() = application {
 
     // Pencere tam ekranı: izleme ekranındaki düğme, F11 ya da işletim sisteminin kendi düğmesiyle değişir.
     PlatformUi.supportsWindowFullscreen = true
+    PlatformUi.supportsScreenWindows = true
     val windowState = rememberWindowState()
     // Ana pencere önde değilken gelen istek küçük pencerede gösterilir; öndeyse içindeki pencerede.
     var mainWindow by remember { mutableStateOf<java.awt.Window?>(null) }
@@ -117,27 +114,21 @@ fun main() = application {
 
     Window(
         visible = visible,
-        onCloseRequest = { if (trayAvailable) visible = false else exitApplication() },
+        onCloseRequest = {
+            controller.closeScreenWindows()
+            if (trayAvailable) visible = false else exitApplication()
+        },
         title = "UltimateLink",
         icon = appIcon,
         state = windowState,
-        onPreviewKeyEvent = { event ->
-            if (event.type != KeyEventType.KeyDown) {
-                false
-            } else if (event.key == Key.F11) {
-                PlatformUi.windowFullscreen.value = !PlatformUi.windowFullscreen.value
-                true
-            } else if (event.key == Key.Escape && PlatformUi.windowFullscreen.value) {
-                PlatformUi.windowFullscreen.value = false
-                true
-            } else {
-                false
-            }
-        },
+        onPreviewKeyEvent = { it.changeFullscreen(PlatformUi.windowFullscreen) },
     ) {
         LaunchedEffect(window) { mainWindow = window }
         App(showIncoming = popup == null)
     }
+
+    val windows by controller.screenWindows.collectAsState()
+    for (window in windows) key(window) { RemoteScreenWindow(window, controller, appIcon) }
 }
 
 /** Ekranın sağ altında, her şeyin üstünde duran istek penceresi. Odak almaz: o sırada yazılanlar yarıda kesilmez. */

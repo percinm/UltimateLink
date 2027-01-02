@@ -6,7 +6,6 @@ import dev.onvoid.webrtc.media.FourCC
 import dev.onvoid.webrtc.media.MediaType
 import dev.onvoid.webrtc.media.audio.AudioTrack
 import dev.onvoid.webrtc.media.video.VideoBufferConverter
-import dev.onvoid.webrtc.media.video.VideoDesktopSource
 import dev.onvoid.webrtc.media.video.VideoFrame
 import dev.onvoid.webrtc.media.video.VideoTrack
 import dev.onvoid.webrtc.media.video.VideoTrackSink
@@ -18,6 +17,8 @@ import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
+import org.percin.ultimatelink.net.ServerLog
+import org.percin.ultimatelink.protocol.HostNotice
 import org.percin.ultimatelink.protocol.Message
 import org.percin.ultimatelink.protocol.RtcAnswer
 import org.percin.ultimatelink.protocol.RtcIce
@@ -54,21 +55,24 @@ actual fun isWebRtcViewerSupported(): Boolean = factoryResult.isSuccess
 
 actual fun hardwareVideoDecoders(): List<String> = if (factoryResult.isSuccess) HardwareVideo.decoders else emptyList()
 
-actual fun createMediaHost(onSignal: (Message) -> Unit, onState: (MediaState) -> Unit): MediaPeer? =
-    runCatching { HostPeer(onSignal, onState) }.getOrNull()
+actual fun createMediaHost(onSignal: (Message) -> Unit, onState: (MediaState) -> Unit, screen: String?): MediaPeer? =
+    runCatching { HostPeer(onSignal, onState, screen) }.getOrNull()
 
 actual fun createMediaViewer(
     onSignal: (Message) -> Unit,
     onFrame: (ScreenFrame, String) -> Unit,
     onNativeVideo: (Int, Int, String) -> Unit,
     onState: (MediaState) -> Unit,
-): MediaPeer? = runCatching { ViewerPeer(onSignal, onFrame, onState) }.getOrNull()
+    extra: Boolean,
+): MediaPeer? = runCatching { ViewerPeer(onSignal, onFrame, onState, extra) }.getOrNull()
 
 /** Host ve izleyicide ortak: bağlantı, ICE adayı kuyruğu, SDP yardımcıları. */
 private abstract class BasePeer(
     protected val onSignal: (Message) -> Unit,
     private val onState: (MediaState) -> Unit,
     private val hostSide: Boolean,
+    /** Ayrı penceredeki ek yayın: bilgi satırı ana yayınındır, buradan yazılmaz. */
+    private val extra: Boolean,
 ) : MediaPeer, PeerConnectionObserver {
     private val statsScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var statsJob: Job? = null
@@ -90,7 +94,7 @@ private abstract class BasePeer(
     }
 
     override fun onConnectionChange(state: RTCPeerConnectionState) {
-        MediaDiagnostics.report("bağlantı: $state")
+        report("bağlantı: $state")
         when (state) {
             RTCPeerConnectionState.CONNECTED -> {
                 onState(MediaState.CONNECTED)
@@ -113,10 +117,16 @@ private abstract class BasePeer(
         statsJob = statsScope.launch {
             while (isActive) {
                 delay(2_000)
-                fetchStats(pc) { entries -> MediaDiagnostics.setStats(summarizer.summarize(entries)) }
+                fetchStats(pc) { entries ->
+                    if (!extra) MediaDiagnostics.setStats(summarizer.summarize(entries))
+                    onStats(entries)
+                }
             }
         }
     }
+
+    /** Her istatistik turunda, kütüphanenin iş parçacığında çağrılır. */
+    protected open fun onStats(entries: List<Pair<String, Map<String, Any?>>>) = Unit
 
     /**
      * Bit hızı ipucu (seçilen [StreamQuality] profilinden). webrtc-java'nın bu sürümünde `setBitrate` varsa yansıma ile
@@ -140,7 +150,7 @@ private abstract class BasePeer(
                 Integer.valueOf(quality.maxBitrateBps),
             )
         }
-        MediaDiagnostics.report(
+        report(
             if (result.isSuccess) {
                 "bit hızı ipucu uygulandı (${quality.startMbps}–${quality.maxMbps} Mbps)"
             } else {
@@ -149,8 +159,12 @@ private abstract class BasePeer(
         )
     }
 
+    protected fun report(text: String) {
+        if (!extra) MediaDiagnostics.report(text)
+    }
+
     protected fun fail(reason: String? = null) {
-        MediaDiagnostics.report("WebRTC hatası: ${reason ?: "bilinmiyor"}")
+        report("WebRTC hatası: ${reason ?: "bilinmiyor"}")
         if (!closed) onState(MediaState.FAILED)
     }
 
@@ -189,6 +203,7 @@ private abstract class BasePeer(
     }
 
     protected fun setLocal(description: RTCSessionDescription, done: () -> Unit) {
+        if (closed) return
         pc.setLocalDescription(
             description,
             object : SetSessionDescriptionObserver {
@@ -235,45 +250,36 @@ private fun fetchStats(pc: RTCPeerConnection, done: (List<Pair<String, Map<Strin
     }
 }
 
-/** Ekranı webrtc-java'nın masaüstü kaynağıyla yakalar ve video parçası olarak gönderir. */
-private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Unit) : BasePeer(onSignal, onState, true) {
-    private var videoSource: VideoDesktopSource? = null
-    private var track: VideoTrack? = null
+/** Ekranı webrtc-java'nın masaüstü kaynağıyla yakalar ve video parçası olarak gönderir. [screen]: ayrı penceredeki ekran; `null`: seçili olan. */
+private class HostPeer(
+    onSignal: (Message) -> Unit,
+    onState: (MediaState) -> Unit,
+    private val screen: String?,
+) : BasePeer(onSignal, onState, hostSide = true, extra = screen != null) {
+    private val captureScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Yakalama değiştirilirken bağlantı kapatılmasın (ve tersi). */
+    private val captureLock = Any()
+    private var capture: ScreenSource? = null
+    private var videoSender: RTCRtpSender? = null
+    private val watch = CaptureWatch()
+    private var noticed = false
     private var audioTrack: AutoCloseable? = null
     private var tuning: SenderTuning? = null
 
     init {
         try {
-            val screens = ScreenCapturer()
-            val screen = try {
-                val all = screens.desktopSources.sortedBy { it.id }
-                if (all.isEmpty()) error("Ekran kaynağı bulunamadı")
-                // Kaynak sırası her bağlantıda aynı olmayabilir; sıralayıp sabit bir indeks seçiyoruz.
-                // Fare enjeksiyonu aynı indeksteki ekranı kullanır (HostScreen).
-                val index = HostScreen.index.coerceIn(0, all.size - 1)
-                MediaDiagnostics.report("ekranlar: " + all.joinToString { "${it.title}#${it.id}" } + " → seçilen #$index")
-                all[index]
-            } finally {
-                runCatching { screens.dispose() }
-            }
-            MediaDiagnostics.report("ekran kaynağı: ${screen.title} (id ${screen.id})")
-            val source = VideoDesktopSource().apply {
-                setSourceId(screen.id, false) // ikinci parametre: kaynak bir pencere mi (hayır, ekran)
-                setFrameRate(FRAME_RATE)
-                // Not: yakalama boyutu sınırlanmaz. Sınırlamak ekranı kırpıp/oranını bozup dokunma konumlarını kaydırıyordu.
-                start()
-            }
-            videoSource = source
-            val videoTrack = factory.createVideoTrack("screen", source)
-            track = videoTrack
-            val rtpSender = pc.addTrack(videoTrack, listOf("ultimatelink"))
+            val opened = openCapture()
+            capture = opened
+            val rtpSender = pc.addTrack(opened.track, listOf("ultimatelink"))
+            videoSender = rtpSender
             preferHardwareCodecs()
             val sender = SenderTuning(rtpSender)
             tuning = sender
             // Akışın kendi bit hızı üst sınırı: bağlantı kurulmadan yazılır (kütüphane saklar), bağlanınca yeniden uygulanır.
             sender.report(MediaTuning.quality, "kurulum")
-            audioTrack = HostAudio.addTrack(factory, pc)
-            MediaDiagnostics.report(
+            audioTrack = if (screen == null) HostAudio.addTrack(factory, pc) else null
+            report(
                 if (audioTrack != null) "video + ses parçası eklendi, teklif hazırlanıyor" else "video parçası eklendi, teklif hazırlanıyor",
             )
 
@@ -297,6 +303,94 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
         }
     }
 
+    /** Seçili ekranı (ya da hepsini) yakalamaya başlar. */
+    private fun openCapture(): ScreenSource {
+        if (screen != null) {
+            val id = HostScreen.find(screen)?.source?.takeIf { it in sourceIds() } ?: error("Ekran kaynağı bulunamadı")
+            return SingleScreen(factory, id)
+        }
+        val shared = HostScreen.shared()
+        val ids = sourceIds()
+        if (!HostScreen.showsAll || shared.size < 2) {
+            // Eşleşmeyen ekranda kütüphanenin ilk ekranı.
+            val id = shared.firstOrNull()?.source?.takeIf { it in ids } ?: ids.first()
+            report("ekran kaynağı: id $id")
+            return SingleScreen(factory, id)
+        }
+        report("ekran kaynağı: hepsi")
+        if (HostOs.isMac) {
+            val known = shared.mapNotNull { display -> display.source?.takeIf { it in ids }?.let { it to display.pixels } }
+            return JoinedScreens(factory, known)
+        }
+        val limit = shared.map { it.pixels }.union()?.let { encodableSize(it.width, it.height) }
+        return SingleScreen(factory, ALL_SCREENS, limit)
+    }
+
+    /** Kütüphanenin gördüğü ekranların kimlikleri. */
+    private fun sourceIds(): List<Long> {
+        val screens = ScreenCapturer()
+        return try {
+            screens.desktopSources.map { it.id }.sorted().ifEmpty { error("Ekran kaynağı bulunamadı") }
+        } finally {
+            runCatching { screens.dispose() }
+        }
+    }
+
+    override fun screenChanged() {
+        captureScope.launch { replaceCapture() }
+    }
+
+    /** Yeni yakalama açıp yayına takar; bağlantı ve kodlama ayarları aynı kalır. Açılamazsa eskisi sürer. */
+    private fun replaceCapture() = synchronized(captureLock) {
+        val sender = videoSender
+        if (closed || sender == null) return@synchronized
+        val fresh = try {
+            openCapture()
+        } catch (e: Throwable) {
+            report("ekran açılamadı: ${e.message}")
+            return@synchronized
+        }
+        try {
+            sender.replaceTrack(fresh.track)
+        } catch (e: Throwable) {
+            report("ekran değiştirilemedi: ${e.message}")
+            fresh.close()
+            return@synchronized
+        }
+        capture?.close()
+        capture = fresh
+    }
+
+    /** İşletim sistemi yakalamayı kestiyse (ör. monitör bir an kopunca macOS) yeniden başlatır. */
+    override fun onStats(entries: List<Pair<String, Map<String, Any?>>>) {
+        // Linux/Wayland: kaynak durağan ekranda kare vermez ve yeniden başlatmak ekran seçme penceresini açar.
+        if (HostOs.isLinux) return
+        val frames = entries.firstOrNull { (type, values) -> "source" in type.lowercase() && values["kind"] == "video" }
+            ?.second?.get("frames")?.toString()?.toDoubleOrNull()?.toLong()
+        captureScope.launch { checkCapture(frames) }
+    }
+
+    private fun checkCapture(frames: Long?) = synchronized(captureLock) {
+        if (closed) return@synchronized
+        when (watch.sample(frames, ended = capture?.ended == true)) {
+            CaptureWatch.Step.NONE -> Unit
+            CaptureWatch.Step.RESTART -> {
+                ServerLog.add("ekran yakalama durdu, yeniden başlatılıyor (${watch.attempts}. deneme)")
+                // Kısa kesintide izleyici rahatsız edilmez.
+                if (watch.attempts == NOTICE_ATTEMPT) {
+                    noticed = true
+                    onSignal(HostNotice("Ekran görüntüsü alınamıyor, yeniden deneniyor…"))
+                }
+                replaceCapture()
+            }
+            CaptureWatch.Step.RECOVERED -> {
+                ServerLog.add("ekran yakalama sürüyor")
+                if (noticed) onSignal(HostNotice(""))
+                noticed = false
+            }
+        }
+    }
+
     /** Teklifte iki tarafın da donanımla desteklediği biçimi öne alır (`VideoCodecs`). Olmazsa kütüphanenin sırası kalır. */
     private fun preferHardwareCodecs() {
         val preferred = VideoCodecs.preferred(HardwareVideo.encoders, MediaTuning.viewerDecoders)
@@ -305,7 +399,7 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
             val codecs = factory.getRtpSenderCapabilities(MediaType.VIDEO).codecs
             // Ses parçası sonra eklenir: şu an tek alıcı-verici videonundur.
             pc.transceivers.single().setCodecPreferences(VideoCodecs.order(codecs, preferred) { it.name })
-        }.onFailure { MediaDiagnostics.report("donanım kodlaması seçilemedi: $it") }
+        }.onFailure { report("donanım kodlaması seçilemedi: $it") }
     }
 
     override fun handleSignal(message: Message) {
@@ -328,15 +422,24 @@ private class HostPeer(onSignal: (Message) -> Unit, onState: (MediaState) -> Uni
     }
 
     override fun close() {
-        super.close()
-        runCatching { videoSource?.stop() }
-        runCatching { videoSource?.dispose() }
-        runCatching { track?.dispose() }
-        runCatching { audioTrack?.close() }
+        closed = true
+        captureScope.cancel()
+        synchronized(captureLock) {
+            // Ayrılmazsa kapanan bağlantı görüntü kaynağını bırakmaz: her kapanışta bir ekran karesi (~8 MB) sızar.
+            runCatching { videoSender?.replaceTrack(null) }
+            super.close()
+            capture?.close()
+            capture = null
+            runCatching { audioTrack?.close() }
+        }
     }
 
     private companion object {
-        const val FRAME_RATE = 60
+        /** libwebrtc: bütün masaüstü. */
+        const val ALL_SCREENS = -1L
+
+        /** İzleyiciye bu denemede haber verilir. */
+        const val NOTICE_ATTEMPT = 2
     }
 }
 
@@ -349,7 +452,8 @@ private class ViewerPeer(
     onSignal: (Message) -> Unit,
     private val onFrame: (ScreenFrame, String) -> Unit,
     onState: (MediaState) -> Unit,
-) : BasePeer(onSignal, onState, false) {
+    extra: Boolean,
+) : BasePeer(onSignal, onState, hostSide = false, extra) {
     private val audioFlow = MutableStateFlow(false)
     private var remoteAudio: AudioTrack? = null
 
@@ -419,7 +523,7 @@ private class ViewerPeer(
         } catch (e: Throwable) {
             if (!errorReported) {
                 errorReported = true
-                MediaDiagnostics.report("kare dönüştürme hatası: $e")
+                report("kare dönüştürme hatası: $e")
             }
         } finally {
             converting.set(false)
@@ -428,7 +532,7 @@ private class ViewerPeer(
 
     override fun onTrack(transceiver: RTCRtpTransceiver) {
         val received = transceiver.receiver.track
-        MediaDiagnostics.report("parça alındı: ${received?.javaClass?.simpleName}")
+        report("parça alındı: ${received?.javaClass?.simpleName}")
         if (received is VideoTrack) received.addSink(sink)
         if (received is AudioTrack) {
             remoteAudio = received

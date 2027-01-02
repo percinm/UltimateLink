@@ -105,6 +105,40 @@ class AppController {
     /** İzleyici tarafı: host'un bildirdiği durum (ör. izin eksik, girdi uygulanamadı). Yoksa `null`. */
     val hostNotice: StateFlow<String?> = viewer.hostNotice.asStateFlow()
 
+    /** İzleyici tarafı: host'un ekranları ve paylaşılanı. Host bildirmediyse (Android ya da eski sürüm) `null`. */
+    val screens: StateFlow<ScreenListEvent?> = viewer.screens.asStateFlow()
+
+    /** İzleyici tarafı: host bu ekranı paylaşsın ([ScreenInfo.id] ya da [ScreenInfo.ALL]). */
+    fun selectScreen(id: String) {
+        val current = context.session.value?.takeIf { it.role == SessionRole.VIEWER } ?: return
+        if (viewer.screens.value == null) return
+        if (id == ScreenInfo.ALL) closeScreenWindows()
+        scope.launch { current.connection.sendOrClose(SelectScreenEvent(id)) }
+    }
+
+    /** İzleyici tarafı: ana penceredekinin dışındaki ekranların pencereleri. */
+    val screenWindows: StateFlow<List<ScreenWindow>> = viewer.windows.asStateFlow()
+
+    /** Ayrı pencereler açıksa kullanıcının kapattığı ekranlar, kapalıysa `null`. */
+    val separateScreens: StateFlow<Set<String>?> = viewer.separate.asStateFlow()
+
+    /** Ayrı pencereleri açar (kapatılmış olanları da geri getirir); hepsi zaten açıksa kapatır. */
+    fun toggleSeparateScreens() {
+        val list = viewer.screens.value?.takeIf { it.separate } ?: return
+        if (viewer.separate.value?.isEmpty() == true) return closeScreenWindows()
+        if (list.selected == ScreenInfo.ALL) selectScreen(list.screens.firstOrNull()?.id ?: return)
+        viewer.separate.value = emptySet()
+    }
+
+    /** Kullanıcı ayrı pencerelerden birini kapattı. */
+    fun closeScreenWindow(window: ScreenWindow) {
+        viewer.hideScreen(window.id)
+    }
+
+    fun closeScreenWindows() {
+        viewer.separate.value = null
+    }
+
     /** İzleyici tarafı tanılama: son kare numarası, boyutu ve baytı. */
     val streamInfo: StateFlow<String> = viewer.streamInfo.asStateFlow()
 
@@ -259,6 +293,7 @@ class AppController {
         reconnectJob?.cancel()
         _reconnecting.value = null
         viewer.manualDisconnect = false
+        closeScreenWindows()
         reconnectJob = scope.launch {
             var reconnecting = false
             var attempt = 0
